@@ -111,7 +111,7 @@ struct DockToolsLayoutCanvas: View {
 
     @ViewBuilder private func tile(_ slot: ShelfLayout.Slot) -> some View {
         if let card = member(slot) {
-            let face = CanvasCard(card: card, span: slot.span, data: store.data, metrics: store.metrics, quota: store.quota)
+            let face = CanvasCard(card: card, span: slot.span, data: store.data, metrics: store.metrics, quota: store.quota, cityName: store.city?.name)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
             ZStack(alignment: .trailing) {
@@ -140,7 +140,7 @@ struct DockToolsLayoutCanvas: View {
                 }
             }
             .frame(width: length(slot.span),height: 46)
-            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            .toolShelfTileSurface(radius: 8)
             .overlay(RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(isEditing && selected == slot.id ? Color.accentColor : .clear, lineWidth: 1.5)
                 .allowsHitTesting(false))
@@ -231,87 +231,44 @@ struct ToolSlotResizeHandle: NSViewRepresentable {
 }
 
 private struct CanvasCard: View {
-    @Environment(\.dualDockLanguage) private var text
     let card: ShelfLayout.Card
     let span: Int
-    @ObservedObject var data: ToolDataService
-    @ObservedObject var metrics: LocalToolMetrics
+    let data: ToolDataService
+    let metrics: LocalToolMetrics
     let quota: AIQuotaService
+    let cityName: String?
 
     @ViewBuilder var body: some View {
         if let provider = card.kind.quotaProvider {
-            AIQuotaPreviewView(provider: provider, service: quota, span: span)
-                .allowsHitTesting(false)
-        } else if card.kind == .systemStatus {
-            SystemStatusFace(metrics: metrics, span: span, horizontal: true)
+            AIQuotaPreviewView(provider: provider, service: quota, span: span).allowsHitTesting(false)
+        } else if card.kind == .focusTimer {
+            TimerPreviewFace(metrics: metrics, span: span)
+                .padding(.horizontal, span == 1 ? 2 : 5)
+        } else if card.kind.isLocalMetric {
+            LocalMetricFace(kind: card.kind, metrics: metrics, span: span, horizontal: true)
                 .padding(.horizontal, span == 1 ? 2 : 5)
         } else if card.kind == .music {
             MusicShelfFace(data: data, compact: span == 1, horizontal: true)
                 .padding(.horizontal, 5)
-        } else if card.kind == .launcher, let destination = card.destination,
-                  destination.kind == .application, let url = destination.url {
-            HStack(spacing: 5) {
-                Image(nsImage: DockToolArtwork.icon(at: url)).resizable()
-                    .aspectRatio(contentMode: .fit).frame(width: 23, height: 23)
-                if span > 1 { Text(card.title).font(.system(size: 12, weight: .medium)).lineLimit(1) }
-            }
-            .frame(maxWidth: .infinity, alignment: span == 1 ? .center : .leading)
-            .padding(.horizontal, 5)
-            .accessibilityLabel(card.title)
-        } else if card.kind == .focusTimer && metrics.focusEndsAt != nil {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                contents(detail: formatTime(metrics.focusEndsAt?.timeIntervalSince(context.date) ?? 0))
-            }
-        } else { contents(detail: detail) }
-    }
-
-    private func contents(detail: String) -> some View {
-        let layout = span == 1 ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 5))
-        return layout {
-            Image(systemName: card.symbol).font(.system(size: span == 1 ? 14 : 16))
-                .foregroundStyle(Color.accentColor)
-            if span > 1 {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(card.title).font(.system(size: 12, weight: .medium))
-                    if !detail.isEmpty { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            } else if !detail.isEmpty {
-                Text(detail).font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-        }
-        .lineLimit(1).padding(.horizontal, span == 1 ? 2 : 7)
-        .accessibilityElement(children: .combine).help(card.title + (detail.isEmpty ? "" : " · " + detail))
-    }
-
-    private func formatTime(_ seconds: TimeInterval) -> String {
-        let s = max(0,Int(ceil(seconds)))
-        return String(format:"%d:%02d",s / 60,s % 60)
-    }
-
-    private var detail: String {
-        switch card.kind {
-        case .music, .systemStatus: return ""
-        case .calendar:
-            if case .upcoming(let title, _, _) = data.calendar { return title }
-            return Date.now.formatted(.dateTime.month().day().locale(Locale(identifier:text.rawValue)))
-        case .weather:
-            if case .conditions(let reading, let stale) = data.weather {
-                return (stale ? "≈" : "") + reading.temperature.formatted(.number.precision(.fractionLength(0))) + "°C"
-            }
-            return storeWeatherLabel
-        case .battery: return metrics.batteryPercent.map { "\(Int($0))%" } ?? "—"
-        case .storage: return metrics.diskAvailableBytes.map { ByteCountFormatter.string(fromByteCount:$0,countStyle:.file) } ?? "—"
-        case .focusTimer: return formatTime(metrics.focusRemaining)
-        case .launcher: return span == 1 ? card.title : ""
-        case .codexQuota, .claudeQuota, .geminiQuota, .cursorQuota: return ""
+        } else {
+            StandardToolFace(card: card, data: data, cityName: cityName, span: span, horizontal: true)
+                .padding(.horizontal, span == 1 ? 2 : 5)
         }
     }
+}
 
-    private var storeWeatherLabel: String {
-        switch data.weather {
-        case .loading: return text("更新中", "Updating")
-        case .noCity: return text("待选城市", "Choose city")
-        default: return "—"
+
+private struct TimerPreviewFace: View {
+    @ObservedObject var metrics: LocalToolMetrics
+    let span: Int
+
+    var body: some View {
+        if metrics.focusEndsAt != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                LocalMetricFace(kind: .focusTimer, metrics: metrics, span: span, horizontal: true, date: tick.date)
+            }
+        } else {
+            LocalMetricFace(kind: .focusTimer, metrics: metrics, span: span, horizontal: true)
         }
     }
 }

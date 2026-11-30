@@ -6,11 +6,23 @@ import IOKit.ps
 /// All displays share one sampler. These values come from this Mac.
 @MainActor
 final class LocalToolMetrics: ObservableObject {
-    @Published private(set) var cpuPercent: Double?
-    @Published private(set) var systemResources: SystemResourceSnapshot?
-    @Published private(set) var batteryPercent: Double?
-    @Published private(set) var diskAvailableBytes: Int64?
-    @Published private(set) var diskTotalBytes: Int64?
+    private struct Readings: Equatable {
+        var cpuPercent: Double?
+        var system: SystemResourceSnapshot?
+        var battery: ToolBatteryState = .loading
+        var diskAvailableBytes: Int64?
+        var diskTotalBytes: Int64?
+    }
+
+    // Publish the completed sample in one transaction so cards and open panels
+    // never lay out an intermediate combination of CPU, memory, and battery data.
+    @Published private var readings = Readings()
+    var cpuPercent: Double? { readings.cpuPercent }
+    var systemResources: SystemResourceSnapshot? { readings.system }
+    var batteryState: ToolBatteryState { readings.battery }
+    var batteryPercent: Double? { readings.battery.reading?.percent }
+    var diskAvailableBytes: Int64? { readings.diskAvailableBytes }
+    var diskTotalBytes: Int64? { readings.diskTotalBytes }
     @Published private(set) var focusDuration: TimeInterval
     @Published private(set) var focusRemaining: TimeInterval
     @Published private(set) var focusEndsAt: Date?
@@ -29,14 +41,17 @@ final class LocalToolMetrics: ObservableObject {
 
     private let file: URL
     private let readResources: @Sendable () -> SystemResourceSnapshot
+    private let readBattery: @Sendable () -> ToolBatteryState
     private let now: () -> Date
     private var displays: [String: Demand] = [:]
     private var sampler: Task<Void, Never>?
     private var completion: Task<Void, Never>?
 
     init(directory: URL, readResources: @escaping @Sendable () -> SystemResourceSnapshot = { .read() },
+         readBattery: @escaping @Sendable () -> ToolBatteryState = { .read() },
          now: @escaping () -> Date = Date.init) {
         self.readResources = readResources
+        self.readBattery = readBattery
         self.now = now
         file = directory.appendingPathComponent("focus-timer.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(SavedTimer.self, from: $0) }
@@ -112,12 +127,16 @@ final class LocalToolMetrics: ObservableObject {
         let next = displays.values.reduce(Demand()) { $0.union($1) }
         guard next != previous else { return }
         sampler?.cancel()
+        var retained = readings
         if !next.contains(.system) {
-            if systemResources != nil { systemResources = nil }
-            if cpuPercent != nil { cpuPercent = nil }
+            retained.system = nil
+            retained.cpuPercent = nil
         }
+        if !next.contains(.battery) { retained.battery = .loading }
+        if retained != readings { readings = retained }
         guard !next.isEmpty else { return }
         let readResources = self.readResources
+        let readBattery = self.readBattery
         sampler = Task.detached(priority: .utility) { [weak self] in
             var previousCPU: LocalCPUTicks?
             var nextSlowRead = Date.distantPast
@@ -129,7 +148,7 @@ final class LocalToolMetrics: ObservableObject {
                 }
                 let resources = next.contains(.system) ? readResources() : nil
                 let slow = Date() >= nextSlowRead
-                let charge = slow && next.contains(.battery) ? Self.readBattery() : nil
+                let charge = slow && next.contains(.battery) ? readBattery() : nil
                 let storage = slow && next.contains(.disk) ? Self.readDisk() : nil
                 if slow { nextSlowRead = Date().addingTimeInterval(30) }
                 guard !Task.isCancelled else { return }
@@ -139,32 +158,20 @@ final class LocalToolMetrics: ObservableObject {
         }
     }
 
-    private func apply(cpu: Double?, resources: SystemResourceSnapshot?, charge: Double?, storage: (free: Int64, total: Int64)?,
+    private func apply(cpu: Double?, resources: SystemResourceSnapshot?, charge: ToolBatteryState?, storage: (free: Int64, total: Int64)?,
                        demand: Demand, slow: Bool) {
         guard !Task.isCancelled else { return }
+        var sample = readings
         if demand.contains(.system) {
-            if cpuPercent != cpu { cpuPercent = cpu }
-            if systemResources != resources { systemResources = resources }
+            if let cpu { sample.cpuPercent = cpu }
+            sample.system = resources
         }
-        if slow && demand.contains(.battery) && batteryPercent != charge { batteryPercent = charge }
+        if let charge { sample.battery = charge }
         if slow && demand.contains(.disk) {
-            if diskAvailableBytes != storage?.free { diskAvailableBytes = storage?.free }
-            if diskTotalBytes != storage?.total { diskTotalBytes = storage?.total }
+            sample.diskAvailableBytes = storage?.free
+            sample.diskTotalBytes = storage?.total
         }
-    }
-
-    private nonisolated static func readBattery() -> Double? {
-        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
-        for item in sources {
-            guard let unmanaged = IOPSGetPowerSourceDescription(snapshot, item),
-                  let info = unmanaged.takeUnretainedValue() as? [String: Any],
-                  info[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
-                  let current = info[kIOPSCurrentCapacityKey] as? NSNumber,
-                  let max = info[kIOPSMaxCapacityKey] as? NSNumber, max.doubleValue > 0 else { continue }
-            return min(100, Swift.max(0, (100 * current.doubleValue / max.doubleValue).rounded()))
-        }
-        return nil
+        if readings != sample { readings = sample }
     }
 
     private nonisolated static func readDisk() -> (free: Int64, total: Int64)? {
@@ -183,6 +190,64 @@ final class LocalToolMetrics: ObservableObject {
     }
 
     deinit { sampler?.cancel(); completion?.cancel() }
+}
+
+enum ToolBatteryPowerSource: Equatable, Sendable {
+    case battery, external, unknown
+}
+
+struct ToolBatteryReading: Equatable, Sendable {
+    let percent: Double
+    let powerSource: ToolBatteryPowerSource
+    let charging: Bool
+    let fullyCharged: Bool
+}
+
+enum ToolBatteryState: Equatable, Sendable {
+    case loading, unavailable, notInstalled
+    case reading(ToolBatteryReading)
+
+    var reading: ToolBatteryReading? {
+        if case let .reading(value) = self { return value }
+        return nil
+    }
+
+    static func read() -> Self {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else {
+            return .unavailable
+        }
+        let descriptions = sources.map { source in
+            IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any]
+        }
+        return interpret(descriptions)
+    }
+
+    static func interpret(_ descriptions: [[String: Any]?]) -> Self {
+        var complete = true
+        for dictionary in descriptions {
+            guard let info = dictionary, let type = info[kIOPSTypeKey] as? String else {
+                complete = false
+                continue
+            }
+            guard type == kIOPSInternalBatteryType, info[kIOPSIsPresentKey] as? Bool != false else { continue }
+            guard let current = (info[kIOPSCurrentCapacityKey] as? NSNumber)?.doubleValue,
+                  let maximum = (info[kIOPSMaxCapacityKey] as? NSNumber)?.doubleValue,
+                  current.isFinite, maximum.isFinite, maximum > 0, (0...maximum).contains(current)
+            else { complete = false; continue }
+
+            let source: ToolBatteryPowerSource
+            switch info[kIOPSPowerSourceStateKey] as? String {
+            case kIOPSBatteryPowerValue: source = .battery
+            case kIOPSACPowerValue: source = .external
+            default: source = .unknown
+            }
+            return .reading(.init(percent: (100 * (current / maximum)).rounded(), powerSource: source,
+                                  charging: info[kIOPSIsChargingKey] as? Bool == true,
+                                  fullyCharged: info[kIOPSIsChargedKey] as? Bool == true))
+        }
+        return complete ? .notInstalled : .unavailable
+    }
 }
 
 struct LocalCPUTicks {

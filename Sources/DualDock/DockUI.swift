@@ -857,6 +857,7 @@ final class DockStripView: NSView {
 @MainActor
 struct DockShelfSurface {
     let view: NSView
+    var dismissDetails: () -> Void = {}
     let update: (DockEdge, CGFloat) -> Void
 }
 
@@ -928,6 +929,7 @@ extension DockStripView {
         case .consume: return true
         case .preview(let fraction):
             if !scrubbing {
+                toolsSurface?.dismissDetails()
                 onPageMotionBegan?()
                 resetMagnification()
                 scrubbing = true
@@ -951,6 +953,7 @@ extension DockStripView {
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion &&
             abs(from - next.position) > 0.001
         if next != old {
+            toolsSurface.dismissDetails()
             if pagingProgress == nil { onPageMotionBegan?(); resetMagnification() }
             page = next
             refreshPageAccessibility()

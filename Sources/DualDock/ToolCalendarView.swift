@@ -36,12 +36,14 @@ struct ToolCalendarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(language("日历", "Calendar")).font(.headline)
-                Spacer()
+        ToolCardPanel(width: 290, spacing: 10) {
+            ToolCardHeading(language("日历", "Calendar"), symbol: "calendar", tint: .orange) {
                 Picker(language("日历视图", "Calendar view"), selection: Binding(
-                    get: { data.calendarMode }, set: data.setCalendarMode
+                    get: { data.calendarMode },
+                    set: { mode in
+                        // The AppKit segmented picker can call its setter during a layout pass.
+                        DispatchQueue.main.async { data.setCalendarMode(mode) }
+                    }
                 )) {
                     Text(language("周", "Week")).tag(ToolCalendarMode.week)
                     Text(language("月", "Month")).tag(ToolCalendarMode.month)
@@ -54,7 +56,6 @@ struct ToolCalendarView: View {
                 periodView(period)
             }
         }
-        .padding(14).frame(width: 290).fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("DualDock.Calendar")
         .onChange(of: data.calendar.readAccess) { _, _ in

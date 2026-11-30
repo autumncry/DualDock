@@ -15,9 +15,9 @@ struct MusicShelfFace: View {
             MusicArtwork(bytes: data.player?.artwork, side: compact ? 25 : 28)
             if !compact {
                 VStack(alignment: horizontal ? .leading : .center, spacing: 1) {
-                    Text(title).font(.system(size: 12, weight: .semibold))
+                    Text(title).font(ToolCardStyle.faceValue)
                     if !subtitle.isEmpty {
-                        Text(subtitle).font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(subtitle).font(ToolCardStyle.faceCaption).foregroundStyle(.secondary)
                     }
                 }.lineLimit(1)
             }
@@ -77,7 +77,7 @@ struct MusicPlayerView: View {
     @State private var showsPlaylist = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ToolCardPanel(width: 302) {
             if case let .track(title, artist, playing) = data.music {
                 HStack(spacing: 11) {
                     Button { _ = DockToolsStore.openApp("com.apple.Music") } label: {
@@ -119,9 +119,6 @@ struct MusicPlayerView: View {
                 emptyPlayer
             }
         }
-        .padding(16)
-        .frame(width: 302)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("DualDock.Music.Player")
         .onAppear { data.setMusicPanelVisible(true, id: sessionID) }
@@ -216,13 +213,7 @@ struct MusicPlayerView: View {
     }
 
     @ViewBuilder private var emptyPlayer: some View {
-        HStack(spacing: 10) {
-            MusicArtwork(bytes: nil, side: 45)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(language("正在播放", "Now Playing")).font(.headline)
-                Text("Apple Music").foregroundStyle(.secondary).font(.subheadline)
-            }
-        }
+        ToolCardHeading(language("音乐", "Music"), symbol: "music.note", tint: .pink)
         switch data.music {
         case .disconnected:
             Text(language("连接后可以查看当前曲目和控制播放。", "Connect to see the current track and playback controls."))

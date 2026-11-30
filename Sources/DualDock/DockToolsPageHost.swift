@@ -14,7 +14,9 @@ extension DockToolsStore: DockShelfToolsProviding {
         var size = presentation.style.iconSize
         let view = ToolShelfHostingView(rootView: shelf(edge, size))
         view.sizingOptions = []
-        return DockShelfSurface(view: view) { [weak view] newEdge, newSize in
+        return DockShelfSurface(view: view, dismissDetails: { [weak view] in
+            for case let detail as DockToolDetailPanel in view?.window?.childWindows ?? [] { detail.onDismiss?() }
+        }) { [weak view] newEdge, newSize in
             guard edge != newEdge || size != newSize else { return }
             edge = newEdge
             size = newSize

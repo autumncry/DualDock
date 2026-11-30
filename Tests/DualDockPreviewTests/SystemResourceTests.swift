@@ -88,7 +88,7 @@ final class SystemResourceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(40))
             controller.view.layoutSubtreeIfNeeded()
             XCTAssertFalse(window.isVisible)
-            XCTAssertEqual(rect.width, 270)
+            XCTAssertEqual(rect.width, ToolCardStyle.panelWidth)
             XCTAssertGreaterThan(rect.height, 125)
             let rep = try XCTUnwrap(controller.view.bitmapImageRepForCachingDisplay(in: rect))
             controller.view.cacheDisplay(in: rect, to: rep)

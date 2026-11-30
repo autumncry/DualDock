@@ -67,13 +67,14 @@ struct AIQuotaPreviewView: View {
         ViewThatFits(in:.horizontal) {
             if horizontal && span >= 2 {
                 HStack(spacing:4) {
-                    Image(systemName:provider.symbol).foregroundStyle(provider.tint)
+                    Image(systemName: provider.symbol)
+                        .font(.system(size: ToolCardStyle.symbolSize, weight: .medium)).foregroundStyle(provider.tint)
                     VStack(alignment:.leading,spacing:1) {
                         let selected = service.selected(provider)
                         Text(provider.name + (selected.map { " · " + $0.title(in: language) } ?? ""))
-                            .font(.system(size:10)).lineLimit(1)
+                            .font(ToolCardStyle.faceCaption).lineLimit(1)
                         Text(selected.map { service.isExpired($0) ? summary : language("剩余 ","Left ") + summary } ?? summary)
-                            .font(.system(size:12,weight:.semibold)).monospacedDigit().lineLimit(1)
+                            .font(ToolCardStyle.faceValue).lineLimit(1)
                         if span >= 3 { Text(caption).font(.system(size:9)).foregroundStyle(.secondary).lineLimit(1) }
                     }
                 }
@@ -83,7 +84,7 @@ struct AIQuotaPreviewView: View {
                     Image(systemName:provider.symbol).foregroundStyle(provider.tint)
                     if service.isStale(provider) { Image(systemName:"clock").font(.system(size:8)).foregroundStyle(.secondary) }
                 }
-                Text(summary).font(.system(size:10,weight:.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.76)
+                Text(summary).font(ToolCardStyle.compactValue).lineLimit(1).minimumScaleFactor(0.76)
             }
         }.accessibilityElement(children:.ignore)
             .accessibilityLabel(provider.quotaTitle(in: language))
@@ -110,7 +111,7 @@ struct AIQuotaCardView: View {
         .accessibilityIdentifier("DualDock.Quota.Card." + provider.rawValue)
         .help(provider == .gemini ? L("刷新 Antigravity 的 Gemini 额度", "Refresh Gemini quota from Antigravity")
                                   : L("查看 \(provider.name) 的剩余额度", "View remaining \(provider.name) quota"))
-        .popover(isPresented:$open) {
+        .toolCardPopover(isPresented: $open) {
             AIQuotaDetail(provider:provider,service:service)
         }
         .onChange(of:open) { _, active in
@@ -130,12 +131,9 @@ struct AIQuotaDetail: View {
     @State private var confirmingClaude = false
 
     var body: some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack(spacing: 8) {
-                Label(provider.quotaTitle(in: language), systemImage: provider.symbol)
-                    .font(.system(size: 15, weight: .semibold))
+        ToolCardPanel(width: 313) {
+            ToolCardHeading(provider.quotaTitle(in: language), symbol: provider.symbol, tint: provider.tint) {
                 if provider != .codex && (provider != .cursor || service.cursorSource != nil) {
-                    Spacer(minLength: 0)
                     if service.isRefreshing(provider) {
                         ProgressView().controlSize(.small)
                             .accessibilityLabel(language("正在查询额度", "Checking quota"))
@@ -153,7 +151,7 @@ struct AIQuotaDetail: View {
                 }
             }
             if let reading = service.snapshots[provider], !reading.windows.isEmpty {
-                let rows = VStack(alignment: .leading, spacing: 8) {
+                let rows = VStack(alignment: .leading, spacing: 12) {
                     ForEach(reading.windows) { w in
                         HStack(alignment:.top,spacing:8) {
                             VStack(alignment:.leading,spacing:3) {
@@ -162,10 +160,10 @@ struct AIQuotaDetail: View {
                                     Spacer()
                                     let amount = language("剩余 " + w.amount, w.amount + " left")
                                     Text(service.isExpired(w) ? language("等待更新", "Awaiting update") : amount)
-                                        .monospacedDigit()
+                                        .font(.system(size: 14, weight: .semibold)).monospacedDigit()
                                 }
                                 if let p = w.remainingPercent, !service.isExpired(w) {
-                                    ProgressView(value:p,total:100).tint(p <= 20 ? .orange : provider.tint)
+                                    ToolCardMeter(fraction: p / 100, tint: p <= 20 ? .orange : provider.tint)
                                 }
                                 if let reset = w.reset {
                                     Text(language("重置 ", "Resets ") + formattedDate(reset))
@@ -241,7 +239,6 @@ struct AIQuotaDetail: View {
                     .buttonStyle(.link).font(.caption)
             }
         }
-        .font(.system(size:13)).frame(width:285,alignment:.leading).padding(14)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("DualDock.Quota.Detail." + provider.rawValue)
     }
