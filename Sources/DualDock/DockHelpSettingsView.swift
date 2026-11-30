@@ -8,7 +8,7 @@ struct DockHelpSettingsView: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 0) {
                     guideRow(localize("工具页", "Tools page"), symbol: "rectangle.2.swap") {
-                        Text(localize("在顶部或底部 Dock 上双指上下滑，在侧边 Dock 上左右滑。沿栏滑动浏览更多项目。每块屏幕可以停在不同页。到“Dock → 工具页”添加卡片、调宽度或叠放卡片。", "Swipe up or down on a horizontal Dock, or sideways on a side Dock. Scroll along the bar to see more items. Each display keeps its own page. Open Dock → Tools Page to add, resize, or stack cards."))
+                        Text(localize("在顶部或底部 Dock 上双指上下滑，在侧边 Dock 上左右滑。同向连续滑动可循环切换应用页和工具页，沿栏滑动可浏览本页更多项目。每块屏幕可以停在不同页。到“Dock → 工具页”添加卡片、调宽度或叠放卡片。", "Swipe up or down on a horizontal Dock, or left or right on a side Dock. Keep swiping in either direction to cycle between Apps and Tools. Scroll along the bar to see more items on the current page. Each display keeps its own page. Open Dock → Tools Page to add, resize, or stack cards."))
                     }
                     Divider()
                     guideRow(localize("整理应用", "Organize apps"), symbol: "folder") {

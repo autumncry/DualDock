@@ -53,8 +53,9 @@ public struct DockShelfGesture: Sendable {
     public enum Phase { case began, changed, ended, cancelled, momentum, wheel }
     public enum Result: Equatable {
         case pass, consume
+        /// Continuous page coordinate: even integers are Apps, odd integers are Tools.
         case preview(CGFloat)
-        case settle(DockShelfPage)
+        case settle(DockShelfPage, position: CGFloat)
     }
     private enum Axis { case waiting, along, across }
     private var axis: Axis = .waiting
@@ -63,12 +64,14 @@ public struct DockShelfGesture: Sendable {
     private var along: CGFloat = 0
     private var across: CGFloat = 0
     private var startPage: DockShelfPage = .apps
+    private var origin: CGFloat = 0
     private var startPosition: CGFloat = 0
 
     public init() {}
 
     public mutating func update(phase: Phase, along deltaAlong: CGFloat, across deltaAcross: CGFloat,
-                                travel: CGFloat, page: DockShelfPage, enabled: Bool, displayedPosition: CGFloat? = nil) -> Result {
+                                travel: CGFloat, page: DockShelfPage, enabled: Bool,
+                                displayedPosition: CGFloat? = nil, committedPosition: CGFloat? = nil) -> Result {
         if phase == .momentum { return consumeMomentum ? .consume : .pass }
         if phase == .wheel { return .pass }
         if phase == .began || (!inContact && phase == .changed) {
@@ -76,16 +79,18 @@ public struct DockShelfGesture: Sendable {
             consumeMomentum = false
             axis = enabled ? .waiting : .along
             startPage = page
-            startPosition = page.position
+            origin = committedPosition ?? page.position
+            startPosition = origin
             along = 0
             across = 0
         }
         guard inContact else { return .pass }
-        if !enabled && axis == .across {
+        if !enabled {
+            let owned = axis == .across
             axis = .along
-            return .settle(startPage)
+            if phase == .ended || phase == .cancelled { inContact = false }
+            return owned ? .settle(startPage, position: origin) : .pass
         }
-        if !enabled { axis = .along }
 
         along += deltaAlong.isFinite ? deltaAlong : 0
         across += deltaAcross.isFinite ? deltaAcross : 0
@@ -93,17 +98,32 @@ public struct DockShelfGesture: Sendable {
             if abs(across) > abs(along) * 1.25 {
                 axis = .across
                 consumeMomentum = true
-                startPosition = displayedPosition ?? startPage.position
+                startPosition = displayedPosition ?? origin
+                // Two fast swipes can leave the requested page more than a
+                // length away from the layers on screen. Reuse its nearest copy.
+                if abs(startPosition - origin) > 1 {
+                    origin += 2 * ((startPosition - origin) / 2).rounded()
+                }
             }
             else if abs(along) >= abs(across) { axis = .along }
         }
         let distance = max(36, min(220, travel))
-        let position = max(0, min(1, startPosition + across / distance))
+        let movement = across / distance
+        let offset = startPosition - origin
+        let position = max(origin - 1, min(origin + 1, startPosition + movement))
         if phase == .ended || phase == .cancelled {
             inContact = false
             guard axis == .across else { return .pass }
-            let towardsOther = startPage == .apps ? across : -across
-            return .settle(phase == .ended && towardsOther > 0 && abs(position - startPage.position) >= 0.40 ? startPage.other : startPage)
+            let direction: CGFloat = movement < 0 ? -1 : 1
+            // A new stroke can advance from a commit whose animation is still
+            // catching up. A small reversal may also cross the threshold from
+            // the displayed position; simply grabbing a moving page cannot.
+            let threshold: CGFloat = 0.40
+            let crossesThreshold = offset * direction < threshold && (offset + movement) * direction >= threshold
+            if phase == .ended && (abs(movement) >= threshold || crossesThreshold) {
+                return .settle(startPage.other, position: origin + direction)
+            }
+            return .settle(startPage, position: origin)
         }
         switch axis {
         case .across: return .preview(position)

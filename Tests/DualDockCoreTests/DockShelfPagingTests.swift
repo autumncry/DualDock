@@ -10,12 +10,12 @@ final class DockShelfPagingTests: XCTestCase {
         }
         XCTAssertEqual(feed(.began), .pass)
         XCTAssertEqual(feed(.changed, 2, 30), .preview(0.5))
-        XCTAssertEqual(feed(.ended), .settle(.tools))
+        XCTAssertEqual(feed(.ended), .settle(.tools, position: 1))
         XCTAssertEqual(feed(.momentum, 3, 90, .tools), .consume)
         XCTAssertEqual(feed(.momentum, 3, -90, .tools), .consume)
         XCTAssertEqual(feed(.wheel, 0, 100, .tools), .pass)
         XCTAssertEqual(feed(.began, 0, -22, .tools), .preview(1 - 22 / 60.0))
-        XCTAssertEqual(feed(.ended, 0, -5, .tools), .settle(.apps))
+        XCTAssertEqual(feed(.ended, 0, -5, .tools), .settle(.apps, position: 0))
     }
 
     func testContentAxisAndCancelledPagingDoNotFlip() {
@@ -29,9 +29,9 @@ final class DockShelfPagingTests: XCTestCase {
         XCTAssertEqual(feed(.ended, 0, 0), .pass)
         XCTAssertEqual(feed(.momentum, 0, 100), .pass)
         XCTAssertEqual(feed(.began, 0, 9), .preview(0.15))
-        XCTAssertEqual(feed(.ended, 0, 0), .settle(.apps))
+        XCTAssertEqual(feed(.ended, 0, 0), .settle(.apps, position: 0))
         XCTAssertEqual(feed(.began, 0, 120), .preview(1))
-        XCTAssertEqual(feed(.cancelled, 0, 0), .settle(.apps))
+        XCTAssertEqual(feed(.cancelled, 0, 0), .settle(.apps, position: 0))
     }
 
     func testBlockedBeginningCannotAcquireMidGesture() {
@@ -40,6 +40,75 @@ final class DockShelfPagingTests: XCTestCase {
         XCTAssertEqual(swipe.update(phase: .changed, along: 0, across: 60, travel: 60, page: .apps, enabled: true), .pass)
         XCTAssertEqual(swipe.update(phase: .ended, along: 0, across: 0, travel: 60, page: .apps, enabled: true), .pass)
     }
+
+    func testSuccessiveSwipesCycleBothDirectionsAndIgnoreMomentum() {
+        for direction: CGFloat in [-1, 1] {
+            var gesture = DockShelfGesture()
+            var page = DockShelfPage.apps
+            for _ in 0..<8 {
+                let start = page.position
+                XCTAssertEqual(gesture.update(phase: .began, along: 0, across: 15 * direction,
+                                              travel: 60, page: page, enabled: true), .preview(start + 0.25 * direction))
+                XCTAssertEqual(gesture.update(phase: .changed, along: 0, across: 180 * direction,
+                                              travel: 60, page: page, enabled: true), .preview(start + direction))
+                XCTAssertEqual(gesture.update(phase: .ended, along: 0, across: 0,
+                                              travel: 60, page: page, enabled: true),
+                               .settle(page.other, position: start + direction))
+                page = page.other
+                XCTAssertEqual(gesture.update(phase: .momentum, along: 0, across: direction * 240,
+                                              travel: 60, page: page, enabled: true), .consume)
+                XCTAssertEqual(gesture.update(phase: .ended, along: 0, across: 0,
+                                              travel: 60, page: page, enabled: true), .pass)
+            }
+        }
+    }
+
+    func testReversingOrCancellingContactOnEitherSide() {
+        for page in [DockShelfPage.apps, .tools] {
+            for direction: CGFloat in [-1, 1] {
+                var gesture = DockShelfGesture()
+                func feed(_ phase: DockShelfGesture.Phase, _ step: CGFloat) -> DockShelfGesture.Result {
+                    gesture.update(phase: phase, along: 0, across: step * direction, travel: 100, page: page, enabled: true)
+                }
+                XCTAssertEqual(feed(.began, 75), .preview(page.position + 0.75 * direction))
+                XCTAssertEqual(feed(.changed, -50), .preview(page.position + 0.25 * direction))
+                XCTAssertEqual(feed(.ended, 0), .settle(page, position: page.position))
+                XCTAssertEqual(feed(.began, 50), .preview(page.position + 0.5 * direction))
+                XCTAssertEqual(feed(.changed, -125), .preview(page.position - 0.75 * direction))
+                XCTAssertEqual(feed(.ended, 0), .settle(page.other, position: page.position - direction))
+                XCTAssertEqual(feed(.began, -50), .preview(page.position - 0.5 * direction))
+                XCTAssertEqual(feed(.cancelled, 0), .settle(page, position: page.position))
+            }
+        }
+    }
+
+    func testSameDirectionRegrabDuringSettlementUsesNewContactTravel() {
+        for direction: CGFloat in [-1, 1] {
+            var gesture = DockShelfGesture()
+            let target = direction // Tools was just committed, approached from Apps.
+            func feed(_ phase: DockShelfGesture.Phase, _ delta: CGFloat) -> DockShelfGesture.Result {
+                gesture.update(phase: phase, along: 0, across: delta * direction, travel: 100, page: .tools,
+                               enabled: true, displayedPosition: 0.25 * direction, committedPosition: target)
+            }
+            XCTAssertEqual(feed(.began, 12.5), .preview(0.375 * direction))
+            XCTAssertEqual(feed(.ended, 0), .settle(.tools, position: target))
+            XCTAssertEqual(feed(.began, -12.5), .preview(0.125 * direction))
+            XCTAssertEqual(feed(.ended, 0), .settle(.tools, position: target))
+            XCTAssertEqual(feed(.began, 50), .preview(0.75 * direction))
+            XCTAssertEqual(feed(.ended, 0), .settle(.apps, position: 2 * direction))
+        }
+    }
+
+    func testRegrabFarBehindCommitKeepsVisibleLayersContinuous() {
+        var gesture = DockShelfGesture()
+        // At 0.5, the nearest copy of the committed Apps page is 0, even
+        // though the still-running settlement is targeting Apps at 2.
+        XCTAssertEqual(gesture.update(phase: .began, along: 0, across: 25, travel: 100, page: .apps,
+                                      enabled: true, displayedPosition: 0.5, committedPosition: 2), .preview(0.75))
+        XCTAssertEqual(gesture.update(phase: .ended, along: 0, across: 0, travel: 100, page: .apps,
+                                      enabled: true), .settle(.apps, position: 0))
+    }
+
     func testPageMotionPreferenceSurvivesRelaunchAndOldSettingsKeepTheDefault() throws {
         let decoder = JSONDecoder()
         for mode in DockPageTransition.allCases {
@@ -78,7 +147,7 @@ final class DockShelfPagingTests: XCTestCase {
         XCTAssertEqual(gesture.update(phase: .changed, along: 0, across: -24, travel: 120, page: .tools,
                                       enabled: true, displayedPosition: 0.7), .preview(0.7 - 24.0 / 120))
         XCTAssertEqual(gesture.update(phase: .ended, along: 0, across: 0, travel: 120, page: .tools,
-                                      enabled: true), .settle(.apps))
+                                      enabled: true), .settle(.apps, position: 0))
         XCTAssertEqual(gesture.update(phase: .momentum, along: 0, across: -80, travel: 120, page: .apps,
                                       enabled: true), .consume)
     }

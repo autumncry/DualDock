@@ -24,7 +24,7 @@ Drag one app onto another to create a group. Click the folder to expand it. Hove
 
 ## Swipe to the tools page
 
-Swipe up with two fingers over a horizontal Dock to open Tools, then down to return to Apps. On a side Dock, swipe left or right. You can also switch pages from the menu bar.
+Cycle between Apps and Tools with a two-finger swipe. Swipe up or down on a horizontal Dock, or left or right on a side Dock. Two swipes in the same direction bring you back to the starting page. You can also switch pages from the menu bar.
 
 Add music, calendar, system stats, shortcuts, or quota cards for Codex, Gemini, Claude and Cursor. Choose **Settings → Dock → Tools Page → Edit** to reorder and resize cards. [Tools guide](docs/tools.en.md)
 

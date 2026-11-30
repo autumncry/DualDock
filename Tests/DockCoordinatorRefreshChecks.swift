@@ -511,23 +511,46 @@ private extension DockCoordinatorRefreshChecks {
             event.pointer = strip.convert(NSPoint(x:body.midX, y:body.midY), to:nil)
             event.inertia = []
             for natural in [false, true] {
-                strip.setShelfPage(.apps, animated:false)
                 event.natural = natural
-                let signed: CGFloat = natural ? -1 : 1
-                for (phase, cross): (NSEvent.Phase, CGFloat) in [(.began, 0), (.changed, 110), (.ended, 0)] {
+                func send(_ phase: NSEvent.Phase, cross: CGFloat, inertia: NSEvent.Phase = []) {
+                    let delta = natural ? -cross : cross
                     event.contact = phase
-                    event.x = edge.isHorizontal ? 0 : cross * signed
-                    event.y = edge.isHorizontal ? cross * signed : 0
-                    _ = strip.routeShelfScroll(event)
+                    event.inertia = inertia
+                    event.x = edge.isHorizontal ? 0 : delta
+                    event.y = edge.isHorizontal ? delta : 0
+                    first.panel.sendEvent(event)
                 }
-                if strip.page != .tools {
-                    print("Shelf input diagnostic:", edge, "presentation", strip.presentation!.edge,
-                          "natural", natural, "body", strip.backdropFrame, "event", event.pointer,
-                          "local", strip.convert(event.pointer, from:nil), "buttons", NSEvent.pressedMouseButtons,
-                          "resize", strip.isInteracting, "current", coordinator.docks.values.contains { $0.strip === strip })
+
+                for sign: CGFloat in [1, -1] {
+                    strip.setShelfPage(.apps, animated: false)
+                    let label = "\(edge.rawValue), natural \(natural), direction \(sign)"
+                    for expected: DockShelfPage in [.tools, .apps, .tools] {
+                        send(.began, cross: 0)
+                        send(.changed, cross: sign * 120)
+                        send(.ended, cross: 0)
+                        check(strip.page == expected, "Repeated cross-axis swipe should show \(expected) on " + label)
+                        send([], cross: sign * 160, inertia: .changed)
+                        send([], cross: sign * 20, inertia: .ended)
+                        check(strip.page == expected, "Momentum changed the page on " + label)
+                        check(strip.scroll.isHidden == (expected == .tools) && button.isHidden == (expected == .apps),
+                              "Wrapped page has the wrong visible surface on " + label)
+                    }
+                    let saved = try JSONDecoder().decode([String: DockShelfPage].self,
+                        from: Data(contentsOf: directory.appendingPathComponent("dock-pages.json")))
+                    check(saved[first.displayID] == .tools, "Repeated gestures lost the saved logical page on " + label)
+                    check(coordinator.docks.values.filter { $0.displayID != first.displayID }.allSatisfy { $0.strip.page == .apps },
+                          "Cycling pages changed the other display on " + label)
+
+                    send(.began, cross: sign * 90)
+                    send(.changed, cross: -sign * 85)
+                    send(.ended, cross: 0)
+                    check(strip.page == .tools, "A swipe pulled back before release still committed on " + label)
+                    send(.began, cross: sign * 120)
+                    send(.cancelled, cross: 0)
+                    check(strip.page == .tools, "A cancelled wrap still committed on " + label)
                 }
-                check(strip.page == .tools, "Cross-axis direction failed on " + edge.rawValue)
                 event.contact = .began
+                event.inertia = []
                 event.x = edge.isHorizontal ? 120 : 0
                 event.y = edge.isHorizontal ? 0 : 120
                 check(!strip.routeShelfScroll(event), "Paging intercepted long-axis scroll on " + edge.rawValue)
@@ -535,7 +558,18 @@ private extension DockCoordinatorRefreshChecks {
                 _ = strip.routeShelfScroll(event)
             }
         }
-        print("Verified independent pages, gestures across four edges and two scrolling preferences, native momentum, hit ownership, rebuild and restore")
+        if let menuScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main,
+           let menuDock = coordinator.docks[DisplayCoordinator.id(menuScreen)] {
+            let original = menuDock.strip.page
+            let peers = coordinator.docks.filter { $0.value.displayID != menuDock.displayID }.mapValues { $0.strip.page }
+            coordinator.togglePageForPointerDisplay()
+            check(menuDock.strip.page == original.other, "Menu bar command did not switch from the wrapped page")
+            coordinator.togglePageForPointerDisplay()
+            check(menuDock.strip.page == original, "Second menu bar command failed to return to the original page")
+            check(peers.allSatisfy { coordinator.docks[$0.key]?.strip.page == $0.value },
+                  "A menu-bar toggle changed a second display")
+        }
+        print("Verified bidirectional repeated gestures, independent displays, four edges, both scrolling preferences, momentum, rollback, menu toggles and restore")
     }
 }
 

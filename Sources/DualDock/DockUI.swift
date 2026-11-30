@@ -927,8 +927,8 @@ extension DockStripView {
 
         let horizontal = presentation.edge.isHorizontal
         // NSEvent deltas are scroll deltas. Undo the system preference for
-        // physical finger travel: up reveals Tools on horizontal bars, left
-        // reveals Tools on vertical bars. Along-edge scrolling stays native.
+        // physical finger travel. Either cross-axis direction pages through the
+        // loop; along-edge scrolling stays native.
         let sign: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
         let across = (horizontal ? event.scrollingDeltaY : event.scrollingDeltaX) * sign
         let along = horizontal ? event.scrollingDeltaX : event.scrollingDeltaY
@@ -941,7 +941,8 @@ extension DockStripView {
             !dragging && canStartPaging?() != false
         let result = gesture.update(phase: phase, along: along, across: across,
                                     travel: DockPageTransition.trackingDistance(thickness: presentation.style.barThickness),
-                                    page: page, enabled: allowed, displayedPosition: displayedPagePosition)
+                                    page: page, enabled: allowed, displayedPosition: displayedPagePosition,
+                                    committedPosition: pageSettlement == nil ? page.position : pagingProgress)
         switch result {
         case .pass: return false
         case .consume: return true
@@ -954,9 +955,8 @@ extension DockStripView {
             }
             if pageTransition != .instant { showPageProgress(fraction, style: pageTransition) }
             return true
-        case .settle(let next):
-            scrubbing = false
-            setShelfPage(next)
+        case .settle(let next, let position):
+            settlePage(next, at: position, animated: true)
             return true
         }
     }
@@ -976,15 +976,25 @@ extension DockStripView {
     }
 
     func setShelfPage(_ next: DockShelfPage, animated: Bool = true) {
-        guard let toolsSurface else { return }
-        let old = page
+        if scrubbing { gesture = DockShelfGesture() }
+        // A menu or accessibility action has no swipe direction. Return by the
+        // shortest route from the visible frame when interrupting a transition.
         let from = displayedPagePosition
-        let end = next.position
+        let end = next.position + 2 * ((from - next.position) / 2).rounded(.toNearestOrEven)
+        settlePage(next, at: end, animated: animated)
+    }
+
+    private func settlePage(_ next: DockShelfPage, at end: CGFloat, animated: Bool) {
+        guard let toolsSurface else { return }
+        let from = displayedPagePosition
         let style = pageTransition
-        if scrubbing { gesture = DockShelfGesture(); scrubbing = false }
-        if next != old {
-            toolsSurface.dismissDetails()
-            if pagingProgress == nil { onPageMotionBegan?(); resetMagnification() }
+        let wasScrubbing = scrubbing
+        scrubbing = false
+        if next != page {
+            if !wasScrubbing {
+                toolsSurface.dismissDetails()
+                if pagingProgress == nil { onPageMotionBegan?(); resetMagnification() }
+            }
             page = next
             refreshPageAccessibility()
             onPageChanged?(next)
@@ -995,7 +1005,7 @@ extension DockStripView {
             return
         }
 
-        showPageProgress(from, style: style)
+        showPageProgress(from, style: style, toward: end)
         let generation = transitionID
         let startTime = CACurrentMediaTime()
         CATransaction.begin()
@@ -1006,27 +1016,41 @@ extension DockStripView {
                 self.finishPageTransition()
             }
         }
-        for (view, source) in [(scrolling as NSView, CGFloat(0)), (toolsSurface.view, CGFloat(1))] {
+        // In a rapid second swipe the previous page may still be partially
+        // visible at release. Split at the seam so the offscreen layer can
+        // re-enter from the other side without crossing the visible Dock.
+        let boundary = from < end ? floor(from) + 1 : ceil(from) - 1
+        let crossesBoundary = min(from, end) < boundary && boundary < max(from, end)
+        let stops = crossesBoundary ? [from, boundary, end] : [from, end]
+        for (view, content) in [(scrolling as NSView, DockShelfPage.apps), (toolsSurface.view, .tools)] {
             guard let layer = view.layer else { continue }
-            let target = style.visual(displacement: end - source)
-            let nextTransform = shelfTransform(target.offset)
             var animations: [CAAnimation] = []
-            if !CATransform3DEqualToTransform(layer.transform, nextTransform) {
-                let move = CABasicAnimation(keyPath: "transform")
-                move.fromValue = NSValue(caTransform3D: layer.transform)
-                move.toValue = NSValue(caTransform3D: nextTransform)
-                move.duration = duration
-                animations.append(move)
+            for (start, stop) in zip(stops, stops.dropFirst()) {
+                let source = pageCoordinate(content, at: start, toward: stop)
+                let initial = style.visual(displacement: start - source)
+                let target = style.visual(displacement: stop - source)
+                let segmentStart = duration * ((start - from) / (end - from))
+                let segmentDuration = duration * ((stop - start) / (end - from))
+                let targetTransform = shelfTransform(target.offset)
+                if initial.offset != target.offset {
+                    let move = CABasicAnimation(keyPath: "transform")
+                    move.fromValue = NSValue(caTransform3D: shelfTransform(initial.offset))
+                    move.toValue = NSValue(caTransform3D: targetTransform)
+                    move.beginTime = segmentStart
+                    move.duration = segmentDuration
+                    animations.append(move)
+                }
+                if initial.opacity != target.opacity {
+                    let fade = CABasicAnimation(keyPath: "opacity")
+                    fade.fromValue = initial.opacity
+                    fade.toValue = target.opacity
+                    fade.beginTime = segmentStart
+                    fade.duration = segmentDuration
+                    animations.append(fade)
+                }
+                layer.transform = targetTransform
+                layer.opacity = target.opacity
             }
-            if layer.opacity != target.opacity {
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = layer.opacity
-                fade.toValue = target.opacity
-                fade.duration = duration
-                animations.append(fade)
-            }
-            layer.transform = nextTransform
-            layer.opacity = target.opacity
             let group = CAAnimationGroup()
             group.animations = animations
             group.duration = duration
@@ -1053,7 +1077,15 @@ extension DockStripView {
         return CATransform3DMakeTranslation(-displacement * backdropFrame.width, 0, 0)
     }
 
-    private func showPageProgress(_ position: CGFloat, style: DockPageTransition) {
+    // Even positions hold Apps, odd positions hold Tools. At a boundary the
+    // direction selects the side where the incoming (currently hidden) page starts.
+    private func pageCoordinate(_ page: DockShelfPage, at position: CGFloat, toward target: CGFloat) -> CGFloat {
+        let lower = target < position ? ceil(position) - 1 : floor(position)
+        let leftPage: DockShelfPage = lower.truncatingRemainder(dividingBy: 2) == 0 ? .apps : .tools
+        return leftPage == page ? lower : lower + 1
+    }
+
+    private func showPageProgress(_ position: CGFloat, style: DockPageTransition, toward target: CGFloat? = nil) {
         guard let toolsSurface else { return }
         transitionID &+= 1
         CATransaction.begin()
@@ -1066,8 +1098,9 @@ extension DockStripView {
             clip.path = CGPath(roundedRect: backdropFrame, cornerWidth: radius, cornerHeight: radius, transform: nil)
             pageCanvas.layer?.mask = clip
         }
-        for (view, source) in [(scrolling as NSView, CGFloat(0)), (toolsSurface.view, CGFloat(1))] {
+        for (view, content) in [(scrolling as NSView, DockShelfPage.apps), (toolsSurface.view, .tools)] {
             if pageSettlement != nil { view.layer?.removeAnimation(forKey: "dualdock.page") }
+            let source = pageCoordinate(content, at: position, toward: target ?? position)
             let visual = style.visual(displacement: position - source)
             view.isHidden = false
             view.layer?.transform = shelfTransform(visual.offset)
