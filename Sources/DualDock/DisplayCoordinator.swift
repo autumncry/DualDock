@@ -27,6 +27,7 @@ final class DisplayCoordinator {
     private let windowInteractions: WindowInteractionService
     private let applicationActions: ApplicationActions
     private let presentsPanels: Bool
+    private let pointer: () -> NSPoint
     private let tools: DockShelfToolsProviding?
     private let pageStateURL: URL?
     private var pages: [String: DockShelfPage]
@@ -45,7 +46,12 @@ final class DisplayCoordinator {
     private var previewGeneration = 0
     private var pendingPreviewScreen: CGDirectDisplayID?
     private var previewPanel: DockPanel?
-    private var groupPanel: DockPanel?
+    private var groupPanel: DockPanel? {
+        didSet {
+            if let popupScreen { docks[popupScreen]?.strip.holdsMagnification = groupPanel != nil }
+        }
+    }
+    private var openGroupID: UUID?
     private var popupScreen: CGDirectDisplayID?
     private var popupAnchor = NSRect.zero
     private var groupEdge: DockEdge = .bottom
@@ -77,7 +83,9 @@ final class DisplayCoordinator {
     private var latestWindowIntent: UInt64 = 0
     private var previewActivation: Task<Void, Never>?
     private var replacingWindowIntent: UInt64 = 0
-    private var pointerOutsideSince: Date?
+    private var groupOutsideSince: TimeInterval?
+    private var previewOutsideSince: TimeInterval?
+    private weak var displayedPreviewSource: DockTile?
     private var contextMenuScreen: CGDirectDisplayID?
     private var contextMenuTracking: Bool { contextMenuScreen != nil }
     private var menuTrackingObserver: MenuTrackingObserver?
@@ -85,7 +93,8 @@ final class DisplayCoordinator {
     /// Hidden coordinators exercise the real update pipeline without presenting UI.
     init(store: AppStore, presentsPanels: Bool = true, windowInteractions: WindowInteractionService? = nil,
          applicationActions: ApplicationActions? = nil, tools: DockShelfToolsProviding? = nil,
-         pageStateDirectory: URL? = nil) {
+         pageStateDirectory: URL? = nil, pointer: @escaping () -> NSPoint = { NSEvent.mouseLocation }) {
+        self.pointer = pointer
         self.tools = tools
         self.pageStateURL = pageStateDirectory?.appendingPathComponent("dock-pages.json")
         if let url = self.pageStateURL, let data = try? Data(contentsOf: url),
@@ -127,26 +136,34 @@ final class DisplayCoordinator {
                 self.docks.values.forEach { $0.strip.refreshLanguage() }
             }.store(in: &subscriptions)
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.dismissPopups(); self?.refreshDisplays() }
+            Task { @MainActor in self?.refreshDisplays() }
         }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.dismissPopups() }
+            self?.dismissAfterOutsideClick()
         }
-        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            if let self, !self.contextMenuTracking, event.window !== self.groupPanel && event.window !== self.previewPanel && !self.docks.values.contains(where: { $0.panel === event.window }) {
-                self.dismissPopups()
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self, !self.contextMenuTracking else { return event }
+            if event.type == .keyDown {
+                let point = self.pointer()
+                if event.keyCode == 53, self.ownsGroupPointer(point) || self.ownsPreviewPointer(point) {
+                    if self.previewPanel != nil { self.dismissPreview() } else { self.dismissPopups() }
+                    return nil
+                }
+            } else if self.groupPanel != nil || self.previewPanel != nil {
+                if let group = self.groupPanel, event.window === group { return event }
+                if let preview = self.previewPanel, event.window === preview { return event }
+                self.dismissAfterOutsideClick()
+            } else if !self.docks.values.contains(where: { $0.panel === event.window }) {
+                self.cancelPendingMenus()
+                self.cancelPreviewRequest()
             }
             return event
         }
-        let poll = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        RunLoop.main.add(poll, forMode: .common)
-        self.poll = poll
         visibility = DockVisibilityController(windows: store.windows,
             targets: { [weak self] in self?.visibilityTargets() ?? [] },
             autoHideWhenMaximized: { [weak self] in self?.store.configuration.autoHideWhenMaximized ?? false },
             autoHideDock: { [weak self] in self?.store.configuration.autoHideDock ?? false },
+            pointer: pointer,
             apply: { [weak self] snapshot in self?.applyVisibility(snapshot) })
         refreshDisplays()
     }
@@ -154,13 +171,22 @@ final class DisplayCoordinator {
     func refreshDisplays() {
         guard !stopped else { return }
         docks.values.forEach { $0.strip.cancelResize() }
-        dismissPopups()
         let allScreens = NSScreen.screens
         let info = DockDisplayInfo.current()
         store.updateDisplays(info)
         let screens = allScreens.filter { CGDisplayMirrorsDisplay(Self.id($0)) == kCGNullDirectDisplay }
         let entries = store.displayedEntries
         let valid = Set(screens.map(Self.id))
+        // The main row may need new tiles when any transient app opens or quits.
+        // Its folder panel remains a valid interaction with the same saved group.
+        let retainedGroup = openGroupID.flatMap { id in entries.first { $0.id == id && $0.isGroup } }
+        let retainsPanel = popupScreen.flatMap { id -> Bool? in
+            guard valid.contains(id), let dock = docks[id], let retainedGroup,
+                  let members = groupPanel?.contentView as? DockStripView else { return false }
+            return dock.strip.page == .apps && groupEdge == store.presentation(for: dock.displayID).edge
+                && members.tiles.flatMap(\.entry.apps) == retainedGroup.apps
+        } ?? false
+        if !retainsPanel { dismissPopups() }
         for id in Array(docks.keys) where !valid.contains(id) {
             if let removed = docks.removeValue(forKey: id) {
                 removed.strip.stopAnimations()
@@ -218,6 +244,10 @@ final class DisplayCoordinator {
             panel.placeDock(strip, in: placementBounds(for: screen), display: true)
             strip.updateMousePassthrough()
             docks[id] = ScreenDock(screen: screen, displayID: display.id, panel: panel, strip: strip)
+            if retainsPanel, id == popupScreen, let dock = docks[id], let retainedGroup {
+                groupPanel?.title = L("应用组 · \(retainedGroup.name)", "App Group · \(retainedGroup.name)")
+                reanchorPopups(on: dock)
+            }
         }
         renderedEntries = entries
         renderedRunningIDs = Set(store.runningApps.map(\.id))
@@ -295,8 +325,8 @@ final class DisplayCoordinator {
                 return
             }
             let changedDocks = self.docks.filter { id, dock in dock.strip.presentation != presentations[id] }
-            if !changedDocks.isEmpty { self.dismissPopups() }
-            else if !self.store.configuration.showPreviews { self.dismissPreview() }
+            if !self.store.configuration.showPreviews { self.dismissPreview() }
+            if let owner = self.popupScreen, changedDocks[owner] != nil { self.dismissPopups() }
             // Place the panels and their content in one transaction. Drawing is
             // left to AppKit's next display pass, rather than synchronously
             // forcing a display for every slider or pointer sample.
@@ -441,14 +471,14 @@ final class DisplayCoordinator {
     }
 
     private func reanchorPopups(on dock: ScreenDock) {
-        if let groupPanel, let members = groupPanel.contentView as? DockStripView,
-           let id = members.tiles.first?.groupID,
-           let source = dock.strip.tiles.first(where: { $0.entry.id == id }) {
+        if let groupPanel, let source = dock.strip.tiles.first(where: { $0.entry.id == openGroupID }) {
             popupAnchor = tileRect(source)
-            groupPanel.setFrame(popupFrame(size: groupPanel.frame.size, anchor: popupAnchor,
-                                           screen: dock.screen, edge: groupEdge), display: false)
+            if let frame = groupFrame(size: groupPanel.frame.size, source: source, dock: dock, edge: groupEdge),
+               frame != groupPanel.frame {
+                groupPanel.setFrame(frame, display: false)
+            }
         }
-        if let previewPanel, let previewSource {
+        if let previewPanel, let previewSource = displayedPreviewSource {
             if groupPanel == nil { popupAnchor = interactionRect(previewSource) }
             previewAnchor = tileRect(previewSource)
             previewPanel.setFrame(popupFrame(size: previewPanel.frame.size, anchor: previewAnchor,
@@ -476,6 +506,9 @@ final class DisplayCoordinator {
         }
         docks.values.forEach { dock in dock.strip.tiles.forEach(refresh) }
         (groupPanel?.contentView as? DockStripView)?.tiles.forEach(refresh)
+        if groupPanel != nil, let popupScreen, let dock = docks[popupScreen] {
+            reanchorPopups(on: dock)
+        }
     }
 
     static func id(_ screen: NSScreen) -> CGDirectDisplayID {
@@ -508,7 +541,7 @@ final class DisplayCoordinator {
             guard let self, let tile else { return }
             if tile.entry.isGroup { self.openGroup(tile, screen: screen, displayID: displayID, edge: edge) }
             else if let app = tile.entry.apps.first {
-                self.dismissPopups()
+                if tile.window === self.groupPanel { self.dismissPreview() } else { self.dismissPopups() }
                 let intent = self.beginWindowIntent()
                 Task { [weak self] in
                     guard let self, !self.stopped, intent >= self.replacingWindowIntent else { return }
@@ -528,7 +561,6 @@ final class DisplayCoordinator {
                 // newer request from a member of the floating group.
                 guard self.previewSource == nil || self.previewSource === tile else { return }
                 if self.previewSource === tile { self.cancelPreviewRequest() }
-                self.pointerOutsideSince = Date()
             }
         }
         tile.menuProvider = { [weak self, weak tile] in
@@ -556,25 +588,35 @@ final class DisplayCoordinator {
     }
 
     private func interactionRect(_ tile: DockTile) -> NSRect {
-        tile.window?.convertToScreen(tile.convert(tile.visibleRect, to: nil)) ?? .zero
+        let visible = tile.visibleRect.intersection(tile.bounds).intersection(tile.interactionBounds)
+        guard !visible.isEmpty, let window = tile.window else { return .null }
+        return window.convertToScreen(tile.convert(visible, to: nil))
     }
 
     private func openGroup(_ tile: DockTile, screen: NSScreen, displayID: String, edge: DockEdge) {
+        let sameGroup = groupPanel != nil && openGroupID == tile.entry.id && popupScreen == Self.id(screen)
         dismissPopups()
+        guard !sameGroup, let dock = docks[Self.id(screen)] else { return }
         let strip = DockStripView()
         strip.pointerIsOccluded = { [weak self] point in
             self?.pointerIsOverPopup(point, includeGroup: false) ?? false
         }
         let members = tile.entry.apps.map { DockEntry(name: $0.name, apps: [$0]) }
         let presentation = store.presentation(for: displayID, group: true)
+        let maximum = CGSize(width: presentation.maximumLength, height: presentation.style.barThickness)
+        guard let room = groupFrame(size: maximum, source: tile, dock: dock, edge: edge) else { return }
+        // On a side Dock the group still scrolls horizontally. Size its viewport
+        // to the inward room so the last member remains reachable.
         let size = strip.populate(entries: members, groupID: tile.entry.id, store: store,
-                                  maxWidth: presentation.maximumLength, presentation: presentation) { [weak self] child in
+                                  maxWidth: room.width, presentation: presentation) { [weak self] child in
             self?.configure(child, on: screen, displayID: displayID, edge: edge)
         }
         strip.document.onDropAtEnd = { [weak self] info in
             self?.handleDrop(info, target: nil, groupID: tile.entry.id, merge: true, after: true) ?? false
         }
         let panel = DockPanel()
+        guard let frame = groupFrame(size: size, source: tile, dock: dock, edge: edge) else { return }
+        openGroupID = tile.entry.id
         panel.title = L("应用组 · \(tile.entry.name)", "App Group · \(tile.entry.name)")
         panel.setFullscreenOverlay(visibilitySnapshot.fullscreen.contains(Self.id(screen)))
         panel.level = .popUpMenu
@@ -582,7 +624,7 @@ final class DisplayCoordinator {
         popupAnchor = tileRect(tile)
         groupEdge = edge
         popupScreen = Self.id(screen)
-        panel.setFrame(popupFrame(size: size, anchor: popupAnchor, screen: screen, edge: edge), display: true)
+        panel.setFrame(frame, display: true)
         strip.updateMousePassthrough()
         groupPanel = panel
         if presentsPanels {
@@ -598,15 +640,14 @@ final class DisplayCoordinator {
             }
         }
         refreshMousePassthrough()
-        pointerOutsideSince = nil
+        startPopupTracking()
     }
 
     private func hover(_ tile: DockTile, screen: NSScreen, edge: DockEdge) {
         // A higher popup owns the pointer even if a lower transparent Dock
         // canvas also geometrically contains that screen coordinate.
-        guard !pointerIsOverPopup(NSEvent.mouseLocation, includeGroup: tile.groupID == nil) else { return }
+        guard !pointerIsOverPopup(pointer(), includeGroup: tile.groupID == nil) else { return }
         cancelPreviewRequest()
-        pointerOutsideSince = nil
         guard !tile.entry.isGroup, store.configuration.showPreviews,
               let app = tile.entry.apps.first, store.isRunning(app) else { return }
         previewSource = tile
@@ -614,6 +655,8 @@ final class DisplayCoordinator {
         // is pending. Only a member's own group remains as its interaction area.
         previewPanel?.close()
         previewPanel = nil
+        displayedPreviewSource = nil
+        previewOutsideSince = nil
         refreshMousePassthrough()
         let generation = previewGeneration
         pendingPreviewScreen = Self.id(screen)
@@ -621,25 +664,18 @@ final class DisplayCoordinator {
             do { try await Task.sleep(nanoseconds: 450_000_000) } catch { return }
             guard let self, let tile, !Task.isCancelled, generation == self.previewGeneration,
                   tile.window != nil, self.docks[Self.id(screen)]?.panel.isVisible == true,
-                  self.interactionRect(tile).contains(NSEvent.mouseLocation),
-                  !self.pointerIsOverPopup(NSEvent.mouseLocation, includeGroup: tile.groupID == nil) else { return }
+                  self.interactionRect(tile).contains(self.pointer()),
+                  !self.pointerIsOverPopup(self.pointer(), includeGroup: tile.groupID == nil) else { return }
             // Crossing a neighboring main-row icon on the way to a group
             // member is not an intent to dismiss the group. Reuse the preview
             // dwell, then retire the group before asynchronous capture starts.
-            if tile.groupID == nil {
-                (self.groupPanel?.contentView as? DockStripView)?.stopAnimations()
-                self.groupPanel?.close()
-                self.groupPanel = nil
-                self.popupScreen = nil
-                self.pointerOutsideSince = nil
-                self.refreshMousePassthrough()
-            }
+            if tile.groupID == nil { self.closeGroupKeepingMainHover() }
             let previews = await self.store.windows.previews(for: app)
             guard !Task.isCancelled, generation == self.previewGeneration,
                   tile.window != nil,
                   self.docks[Self.id(screen)]?.panel.isVisible == true,
-                  self.interactionRect(tile).contains(NSEvent.mouseLocation),
-                  !self.pointerIsOverPopup(NSEvent.mouseLocation, includeGroup: tile.groupID == nil) else { return }
+                  self.interactionRect(tile).contains(self.pointer()),
+                  !self.pointerIsOverPopup(self.pointer(), includeGroup: tile.groupID == nil) else { return }
             self.pendingPreviewScreen = nil
             self.showPreview(previews, app: app, anchor: self.tileRect(tile), sourceRect: self.interactionRect(tile), screen: screen, edge: edge)
         }
@@ -690,7 +726,10 @@ final class DisplayCoordinator {
                     guard !Task.isCancelled, intent == self.latestWindowIntent, !self.stopped else { return }
                     if activated {
                         self.windowInteractions.remember(item, for: app)
-                        if let card, let panel = self.previewPanel, card.window === panel { self.dismissPopups() }
+                        // The selected window can come forward underneath this
+                        // floating group. Its thumbnail still owns the pointer.
+                        if let card, let panel = self.previewPanel, card.window === panel,
+                           self.groupPanel == nil { self.dismissPreview() }
                     } else {
                         card?.showIssue(L("请重新选择窗口", "Select the window again"),
                             detail: L("请重新悬停以刷新窗口预览。", "Hover over the app to refresh its windows."))
@@ -716,10 +755,13 @@ final class DisplayCoordinator {
         // source anchor so the short transition bridge remains stable.
         if groupPanel == nil { popupAnchor = sourceRect }
         previewAnchor = anchor
+        displayedPreviewSource = previewSource
+        previewOutsideSince = nil
         previewEdge = edge
         popupScreen = Self.id(screen)
         panel.setFrame(popupFrame(size: size, anchor: anchor, screen: screen, edge: edge), display: true)
         previewPanel = panel
+        startPopupTracking()
         if presentsPanels { panel.orderFrontRegardless() }
         refreshMousePassthrough()
     }
@@ -729,7 +771,7 @@ final class DisplayCoordinator {
         let result = store.windows.close(item, for: app)
         store.refreshPermissions()
         guard let notice = result.notice else {
-            dismissPopups()
+            dismissPreview()
             return
         }
         let summary = result == .permissionRequired
@@ -740,6 +782,15 @@ final class DisplayCoordinator {
 
     private func popupFrame(size: NSSize, anchor: NSRect, screen: NSScreen, edge: DockEdge) -> NSRect {
         DockPopupPlacement.frame(size: size, anchor: anchor, edge: edge, visibleScreen: placementBounds(for: screen))
+    }
+
+    private func groupFrame(size: NSSize, source: DockTile, dock: ScreenDock, edge: DockEdge) -> NSRect? {
+        let painted = source.paintedGroupBounds.intersection(source.visibleRect)
+        guard !painted.isEmpty else { return nil }
+        let folder = dock.panel.convertToScreen(source.convert(painted, to: nil))
+        let bar = dock.panel.convertToScreen(dock.strip.convert(dock.strip.backdropFrame, to: nil))
+        return DockPopupPlacement.groupFrame(size: size, folder: folder, dock: bar, edge: edge,
+                                            visibleScreen: placementBounds(for: dock.screen))
     }
 
     private func placementBounds(for screen: NSScreen) -> NSRect {
@@ -779,8 +830,10 @@ final class DisplayCoordinator {
         cancelPreviewRequest()
         previewPanel?.close()
         previewPanel = nil
+        displayedPreviewSource = nil
+        previewOutsideSince = nil
         refreshMousePassthrough()
-        if groupPanel == nil { popupScreen = nil; pointerOutsideSince = nil }
+        if groupPanel == nil { popupScreen = nil; stopPopupTracking() }
     }
 
     private func cancelPendingMenus() {
@@ -793,24 +846,101 @@ final class DisplayCoordinator {
         cancelPreviewRequest()
         (groupPanel?.contentView as? DockStripView)?.stopAnimations()
         groupPanel?.close(); groupPanel = nil
+        openGroupID = nil
         previewPanel?.close(); previewPanel = nil
+        displayedPreviewSource = nil
         refreshMousePassthrough()
         popupScreen = nil
-        pointerOutsideSince = nil
+        stopPopupTracking()
     }
 
-    private func tick() {
-        guard !contextMenuTracking, NSEvent.pressedMouseButtons == 0, groupPanel != nil || previewPanel != nil else { return }
-        var safe = popupAnchor
-        if let groupPanel { safe = safe.union(groupPanel.frame) }
-        if let previewPanel { safe = safe.union(previewPanel.frame) }
-        if safe.insetBy(dx: -14, dy: -14).contains(NSEvent.mouseLocation) { pointerOutsideSince = nil }
-        else if let since = pointerOutsideSince, Date().timeIntervalSince(since) > 0.35 { dismissPopups() }
-        else if pointerOutsideSince == nil { pointerOutsideSince = Date() }
+    private func closeGroupKeepingMainHover() {
+        guard let groupPanel else { return }
+        (groupPanel.contentView as? DockStripView)?.stopAnimations()
+        groupPanel.close()
+        self.groupPanel = nil
+        openGroupID = nil
+        popupScreen = nil
+        stopPopupTracking()
+        refreshMousePassthrough()
+    }
+
+    private func startPopupTracking() {
+        guard poll == nil else { return }
+        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.tick(pointer: self.pointer(), now: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        poll = timer
+    }
+
+    private func stopPopupTracking() {
+        poll?.invalidate()
+        poll = nil
+        groupOutsideSince = nil
+        previewOutsideSince = nil
+    }
+
+    private func ownsPreviewPointer(_ point: CGPoint) -> Bool {
+        guard let panel = previewPanel else { return false }
+        let source = displayedPreviewSource.map(interactionRect) ?? previewAnchor
+        return source.contains(point) || ownsPopupArea(point, panel: panel, anchor: previewAnchor, edge: previewEdge)
+    }
+
+    private func ownsGroupPointer(_ point: CGPoint) -> Bool {
+        guard let panel = groupPanel, let id = popupScreen else { return false }
+        if contextMenuScreen == id || panel.holdsContextMenu || (panel.contentView as? DockStripView)?.isInteracting == true {
+            return true
+        }
+        if ownsPreviewPointer(point) || ownsPopupArea(point, panel: panel, anchor: popupAnchor, edge: groupEdge) { return true }
+        guard let source = docks[id]?.strip.tiles.first(where: { $0.entry.id == openGroupID }) else { return false }
+        return interactionRect(source).contains(point)
+    }
+
+    private func ownsPopupArea(_ point: CGPoint, panel: NSWindow, anchor: CGRect, edge: DockEdge) -> Bool {
+        panel.frame.insetBy(dx: -3, dy: -3).contains(point) ||
+            DockPopupPlacement.bridge(source: anchor, popup: panel.frame, edge: edge)?.contains(point) == true
+    }
+
+    private func dismissAfterOutsideClick() {
+        guard !contextMenuTracking else { return }
+        let point = pointer()
+        if !ownsGroupPointer(point) && !ownsPreviewPointer(point) { dismissPopups() }
+    }
+
+    private func tick(pointer point: NSPoint, now: TimeInterval) {
+        guard groupPanel != nil || previewPanel != nil else { stopPopupTracking(); return }
+        if contextMenuTracking || NSEvent.pressedMouseButtons != 0 ||
+            (groupPanel?.contentView as? DockStripView)?.isInteracting == true {
+            groupOutsideSince = nil
+            previewOutsideSince = nil
+            return
+        }
+        let insideGroup = ownsGroupPointer(point)
+        if previewPanel != nil, Self.leaveElapsed(inside: ownsPreviewPointer(point), now: now, since: &previewOutsideSince) {
+            dismissPreview()
+        }
+        if groupPanel != nil, Self.leaveElapsed(inside: insideGroup, now: now, since: &groupOutsideSince) {
+            // The neighbouring main Dock tile may already be waiting for its
+            // own hover preview. Closing the folder must not cancel that dwell.
+            if let source = previewSource, source.groupID == nil, previewPanel == nil { closeGroupKeepingMainHover() }
+            else { dismissPopups() }
+        }
+    }
+
+    private static func leaveElapsed(inside: Bool, now: TimeInterval, since: inout TimeInterval?) -> Bool {
+        if inside { since = nil; return false }
+        if let since { return now - since >= 0.35 }
+        since = now
+        return false
     }
 
     private func visibilityTargets() -> [DockVisibilityController.Target] {
-        let pointer = NSEvent.mouseLocation
+        let pointer = pointer()
         return docks.map { id, dock in
             let local = dock.strip.convert(dock.panel.convertPoint(fromScreen: pointer), from: nil)
             let popupOpen = popupScreen == id && (groupPanel?.isVisible == true || previewPanel?.isVisible == true)
@@ -820,14 +950,16 @@ final class DisplayCoordinator {
                 backdrop: dock.panel.convertToScreen(dock.strip.convert(dock.strip.backdropFrame, to: nil)),
                 pointerInside: dock.panel.isVisible && dock.strip.containsInteractivePoint(local),
                 interacting: dock.strip.isInteracting || popupOpen || contextMenuScreen == id
-                    || tools?.keepsShelfOpen(on: dock.displayID) == true)
+                    || tools?.keepsShelfOpen(on: dock.displayID) == true,
+                holdsGroupInteraction: popupScreen == id && ownsGroupPointer(pointer))
         }
     }
 
     private func applyVisibility(_ snapshot: DockVisibilityController.Snapshot) {
         let previous = visibilitySnapshot
         visibilitySnapshot = snapshot
-        if let popupScreen, previous.fullscreen.contains(popupScreen) != snapshot.fullscreen.contains(popupScreen) {
+        if let popupScreen, previous.fullscreen.contains(popupScreen) != snapshot.fullscreen.contains(popupScreen),
+           !ownsGroupPointer(pointer()) {
             dismissPopups()
         }
         for (id, dock) in docks {
@@ -843,6 +975,15 @@ final class DisplayCoordinator {
                 dock.panel.setFullscreenOverlay(fullscreen)
                 if previous.fullscreen.contains(id) != fullscreen || previous.hidden.contains(id) {
                     dock.panel.placeDock(dock.strip, in: placementBounds(for: dock.screen), display: false)
+                    if popupScreen == id, let groupPanel {
+                        groupPanel.setFullscreenOverlay(fullscreen)
+                        previewPanel?.setFullscreenOverlay(fullscreen)
+                        reanchorPopups(on: dock)
+                        if presentsPanels {
+                            groupPanel.orderFrontRegardless()
+                            previewPanel?.orderFrontRegardless()
+                        }
+                    }
                 }
                 if presentsPanels && !dock.panel.isVisible { dock.panel.orderFrontRegardless() }
                 dock.strip.updateMousePassthrough()
@@ -1032,9 +1173,10 @@ final class DisplayCoordinator {
                 }
                 for item in windows.items {
                     let title = item.title + (item.isMinimized ? L("（已最小化）", " (Minimized)") : "")
-                    menu.addAction(title) { [weak self] in
+                    menu.addAction(title) { [weak self, weak tile] in
                         guard let self else { return }
-                        self.dismissPopups()
+                        if let panel = self.groupPanel, tile?.window === panel { self.dismissPreview() }
+                        else { self.dismissPopups() }
                         let intent = self.beginWindowIntent(replacingQueuedActions: true)
                         Task { [weak self] in
                             guard let self, !self.stopped, intent >= self.replacingWindowIntent else { return }

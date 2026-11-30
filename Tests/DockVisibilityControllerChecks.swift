@@ -47,13 +47,14 @@ struct DockVisibilityControllerChecks {
         var pointer = NSPoint(x: screen.frame.midX, y: screen.frame.midY)
         var pointerInside = false
         var interacting = false
+        var holdsGroupInteraction = false
         var targetFrame = screen.visibleFrame
         let controller = DockVisibilityController(windows: windows, targets: {
             guard activeTarget else { return [] }
             let frame = targetFrame
             var targets = [DockVisibilityController.Target(id: id, screen: screen, visibleFrame: frame, edge: .bottom,
                 backdrop: CGRect(x: frame.midX - 200, y: frame.minY + 8, width: 400, height: 60),
-                pointerInside: pointerInside, interacting: interacting)]
+                pointerInside: pointerInside, interacting: interacting, holdsGroupInteraction: holdsGroupInteraction)]
             if secondaryTarget {
                 let secondaryBackdrop = secondaryOnRight
                     ? CGRect(x: frame.maxX - 68, y: frame.midY - 200, width: 60, height: 400)
@@ -320,6 +321,28 @@ struct DockVisibilityControllerChecks {
         autoHideDock = false
         controller.refresh(force: true)
         check(applied.last?.1.hidden.isEmpty == true, "Turning desktop auto-hide off did not show the ordinary Dock")
+
+        // A member can activate an app in another Space while the pointer
+        // remains in its folder. Only the folder's own display stays engaged.
+        autoHideDock = true
+        holdsGroupInteraction = true
+        secondaryTarget = true
+        windows.activeSpaceIDs = [id: 3001, secondaryID: 4001]
+        windows.fullscreen = [id, secondaryID]
+        controller.refresh(force: true)
+        check(applied.last?.1.hidden == [secondaryID], "The open folder lost its Dock on fullscreen entry")
+        windows.activeSpaceIDs[id] = 3002
+        controller.refresh(force: true)
+        check(applied.last?.1.hidden == [secondaryID], "A known Space change dismissed an engaged folder")
+        windows.activeSpaceIDs.removeValue(forKey: id)
+        controller.invalidate(resetReveal: true)
+        check(applied.last?.1.hidden == [secondaryID], "An unknown Space change dismissed an engaged folder")
+        windows.fullscreen = [secondaryID]
+        controller.refresh(force: true)
+        check(applied.last?.1.hidden == [secondaryID], "Returning to the desktop dismissed an engaged folder")
+        holdsGroupInteraction = false
+        _ = pump(for: 0.55) { applied.last?.1.hidden == [id, secondaryID] }
+        check(applied.last?.1.hidden == [id, secondaryID], "The closed folder retained its auto-hide hold")
 
         // Stop immediately after posting an event, before its MainActor task can
         // execute. A previously retained provider callback must also be harmless.

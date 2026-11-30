@@ -18,6 +18,7 @@ final class DockVisibilityController {
         let backdrop: CGRect
         let pointerInside: Bool
         let interacting: Bool
+        var holdsGroupInteraction = false
     }
 
     private let windows: WindowService
@@ -123,7 +124,8 @@ final class DockVisibilityController {
                 maximized: !isFullscreen && needsMaximizedFrames && obstruction.frames.contains {
                     DockVisibilityPolicy.isMaximizedWindow($0, in: target.visibleFrame)
                 }, autoHideDock: alwaysHide, pointerAtEdge: edge.contains(pointer) || physicalEdge,
-                pointerInsideDock: target.pointerInside, interacting: target.interacting)
+                pointerInsideDock: target.pointerInside, interacting: target.interacting,
+                holdsGroupInteraction: target.holdsGroupInteraction)
             states[target.id] = state
             if !visible { next.insert(target.id) }
         }

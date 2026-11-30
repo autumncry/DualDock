@@ -76,7 +76,7 @@ enum DockFolderArtwork {
                width: width * canvas.width, height: height * canvas.height)
     }
 
-    private static func body(in icon: CGRect, style: DockFolderStyle) -> CGRect {
+    static func body(in icon: CGRect, style: DockFolderStyle) -> CGRect {
         let b = contentBounds(for: style)
         return rect(icon, b.minX, b.minY, b.width, b.height)
     }

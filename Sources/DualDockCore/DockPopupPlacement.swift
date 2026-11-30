@@ -24,28 +24,39 @@ public enum DockPopupPlacement {
     /// The presenter scrolls content that cannot fit in the remaining space.
     public static func toolFrame(size: CGSize, card: CGRect, dock: CGRect, edge: DockEdge,
                                  visibleScreen: CGRect) -> CGRect? {
+        inwardFrame(size: size, source: card, boundary: dock, edge: edge, visibleScreen: visibleScreen, gap: 8)
+    }
+
+    /// A magnified folder can extend beyond the bar; a small folder can sit inside it.
+    /// Measure from whichever painted surface is closer to the open group.
+    public static func groupFrame(size: CGSize, folder: CGRect, dock: CGRect, edge: DockEdge,
+                                  visibleScreen: CGRect) -> CGRect? {
+        inwardFrame(size: size, source: folder, boundary: folder.union(dock), edge: edge,
+                    visibleScreen: visibleScreen, gap: 5)
+    }
+
+    private static func inwardFrame(size: CGSize, source: CGRect, boundary: CGRect, edge: DockEdge,
+                                    visibleScreen: CGRect, gap: CGFloat) -> CGRect? {
         guard visibleScreen.width > 16, visibleScreen.height > 16,
               size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
         let safe = visibleScreen.insetBy(dx: 8, dy: 8)
-        // Use the item's along-edge centre, but the shelf's inward boundary:
-        // a one-slot button can sit considerably below the top of a tall Dock.
-        let anchor = edge.isHorizontal
-            ? CGRect(x: card.minX, y: dock.minY, width: card.width, height: dock.height)
-            : CGRect(x: dock.minX, y: card.minY, width: dock.width, height: card.height)
         var available = safe
         switch edge {
         case .bottom:
-            let y = max(safe.minY, ceil(dock.maxY + 8))
+            let y = max(safe.minY, ceil(boundary.maxY + gap))
             available.origin.y = y; available.size.height = safe.maxY - y
-        case .top: available.size.height = min(safe.maxY, floor(dock.minY - 8)) - safe.minY
+        case .top: available.size.height = min(safe.maxY, floor(boundary.minY - gap)) - safe.minY
         case .left:
-            let x = max(safe.minX, ceil(dock.maxX + 8))
+            let x = max(safe.minX, ceil(boundary.maxX + gap))
             available.origin.x = x; available.size.width = safe.maxX - x
-        case .right: available.size.width = min(safe.maxX, floor(dock.minX - 8)) - safe.minX
+        case .right: available.size.width = min(safe.maxX, floor(boundary.minX - gap)) - safe.minX
         }
         guard available.size.width >= 1, available.size.height >= 1 else { return nil }
+        let anchor = edge.isHorizontal
+            ? CGRect(x: source.minX, y: boundary.minY, width: source.width, height: boundary.height)
+            : CGRect(x: boundary.minX, y: source.minY, width: boundary.width, height: source.height)
         return frame(size: CGSize(width: ceil(size.width), height: ceil(size.height)),
-                     anchor: anchor, edge: edge, visibleScreen: available, gap: 8, margin: 0)
+                     anchor: anchor, edge: edge, visibleScreen: available, gap: gap, margin: 0)
     }
 
     /// Only the short inward gap is protected, not unrelated main-row icons.

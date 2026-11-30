@@ -303,6 +303,7 @@ struct DockCoordinatorRefreshChecks {
         // Repeated shutdown must not remove an AppKit event monitor twice.
         playback.stop()
         try DisplayCoordinator.checkLifecycleNotifications(directory: directory.appendingPathComponent("lifecycle-notifications"), check: check)
+        try DisplayCoordinator.checkGroupPointerLifecycle(in: directory.appendingPathComponent("group-pointer"), check: check)
         try checkShelfPaging(directory: directory.appendingPathComponent("shelf-pages"), check: check)
         print("Coordinator refresh: \(checks) checks, \(failures.count) failures")
         failures.prefix(12).forEach { print("FAIL: \($0)") }
@@ -545,6 +546,138 @@ private extension DisplayCoordinator {
 
     func fixtureIsFullscreen(_ screenID: CGDirectDisplayID) -> Bool {
         visibilitySnapshot.fullscreen.contains(screenID)
+    }
+
+    @MainActor static func checkGroupPointerLifecycle(in directory: URL, check: (Bool, String) -> Void) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let first = AppReference(id: "group.pointer.member", name: "Member", path: "/System/Applications/Notes.app")
+        let second = AppReference(id: "group.pointer.neighbor", name: "Neighbor", path: "/System/Applications/Calendar.app")
+        let group = DockEntry(name: "One", apps: [first, second], isGroup: true)
+        let other = DockEntry(name: "Two", apps: [second, first], isGroup: true)
+        var config = DockConfiguration()
+        config.entries = [group, DockEntry(name: second.name, apps: [second]), other]
+        config.showBadges = false
+        config.showPreviews = false
+        config.hideSystemDock = false
+        config.autoHideDock = true
+        try JSONEncoder().encode(config).write(to: directory.appendingPathComponent("configuration.json"))
+
+        let store = AppStore(directory: directory, runningAppsProvider: { [first, second] },
+                             permissionsProvider: { (false, false) }, managesSystemDock: false)
+        var selected: [String] = []
+        let windows = WindowInteractionService(environment: .init(read: { _ in .permissionDenied },
+                                                                   perform: { _, _, _ in .unsupported }))
+        var pointer = NSPoint.zero
+        let coordinator = DisplayCoordinator(store: store, presentsPanels: false, windowInteractions: windows,
+            applicationActions: .init(launch: { selected.append($0.id) }, cancelRecovery: {}), pointer: { pointer })
+        defer { coordinator.stop(); store.stopBackgroundServices() }
+        coordinator.poll?.invalidate()
+        coordinator.visibility?.stop()
+        coordinator.visibility = nil
+        coordinator.ensureTwoBadgeTestRows()
+        guard let dock = coordinator.docks.values.first(where: { $0.strip.tiles.first?.onPress != nil }),
+              let source = dock.strip.tiles.first(where: { $0.entry.id == group.id }) else {
+            check(false, "Missing source groups in pointer fixture")
+            return
+        }
+        let screenID = Self.id(dock.screen)
+        func center(_ r: NSRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
+        func press(_ tile: DockTile) {
+            let position = tile.convert(center(tile.interactionBounds), to: nil)
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: position, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: tile.window!.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            tile.mouseDown(with: event(.leftMouseDown))
+            tile.mouseUp(with: event(.leftMouseUp))
+        }
+        func sample(_ at: CGPoint, _ time: TimeInterval) {
+            pointer = at
+            coordinator.tick(pointer: at, now: time)
+        }
+        func held() -> Set<CGDirectDisplayID> {
+            Set(coordinator.visibilityTargets().filter(\.interacting).map(\.id))
+        }
+        pointer = center(coordinator.tileRect(source))
+        source.onHover?(true)
+        check(coordinator.groupPanel == nil, "Hover alone opened a group")
+        press(source)
+        guard let panel = coordinator.groupPanel, let strip = panel.contentView as? DockStripView,
+              let member = strip.tiles.first else {
+            check(false, "Clicking a group failed to open its members")
+            return
+        }
+        // Exercise NSWindow.isVisible and the actual per-display auto-hide target without visible pixels.
+        panel.alphaValue = 0
+        panel.orderBack(nil)
+        let anchor = coordinator.tileRect(source)
+        let panelBody = panel.convertToScreen(strip.convert(strip.backdropFrame, to: nil))
+        let corridor = CGPoint(x: anchor.midX, y: (anchor.maxY + panelBody.minY) / 2)
+        let inside = center(coordinator.tileRect(member))
+        let outside = CGPoint(x: max(panel.frame.maxX, anchor.maxX) + 100, y: panel.frame.midY)
+        sample(corridor, 1)
+        sample(corridor, 2)
+        check(coordinator.groupPanel === panel && held() == [screenID], "Source-to-group corridor lost its own Dock")
+        sample(inside, 3)
+        press(member)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        check(selected == [first.id], "A physical click did not activate the member exactly once")
+        check(coordinator.groupPanel === panel && held() == [screenID], "Activating a member closed the group or released auto-hide")
+        sample(inside, 4)
+        coordinator.dismissAfterOutsideClick()
+        check(coordinator.groupPanel === panel, "Click monitor treated an app activation inside the folder as an outside click")
+        coordinator.refreshDisplays()
+        check(coordinator.groupPanel === panel, "A redundant display-parameters notification closed the group")
+
+        let memberRect = coordinator.interactionRect(member)
+        let preview = WindowPreview(windowID: 42, pid: 0, title: "Fixture", image: NSImage(size: NSSize(width: 50, height: 50)), frame: memberRect)
+        coordinator.previewSource = member
+        coordinator.showPreview([preview], app: first, anchor: coordinator.tileRect(member), sourceRect: memberRect,
+                                screen: dock.screen, edge: .bottom)
+        guard let previewWindow = coordinator.previewPanel else {
+            check(false, "Fixture failed to open the group member preview")
+            return
+        }
+        previewWindow.alphaValue = 0
+        previewWindow.orderBack(nil)
+        let previewPoint = center(previewWindow.frame)
+        sample(previewPoint, 5)
+        sample(previewPoint, 7)
+        check(coordinator.groupPanel === panel && coordinator.previewPanel === previewWindow && held() == [screenID],
+              "Member preview lost its parent folder or allowed the Dock to hide")
+        sample(inside, 9)
+        check(coordinator.groupPanel === panel, "Moving back from a preview dismissed the group")
+        coordinator.dismissPreview()
+        sample(inside, 9.5)
+        check(coordinator.groupPanel === panel, "Stationary pointer over member did not keep group open")
+
+        sample(outside, 10)
+        sample(outside, 10.2)
+        check(coordinator.groupPanel === panel && held() == [screenID], "A short pointer excursion released the group")
+        sample(inside, 10.25)
+        sample(inside, 12)
+        check(coordinator.groupPanel === panel, "Re-entering the group did not cancel dismissal")
+        sample(outside, 13)
+        sample(outside, 13.6)
+        check(coordinator.groupPanel == nil && held().isEmpty, "Sustained exit failed to release group and auto-hide")
+
+        guard let currentSource = dock.strip.tiles.first(where: { $0.entry.id == group.id }),
+              let currentSibling = dock.strip.tiles.first(where: { $0.entry.id == other.id }) else {
+            check(false, "Screen refresh lost the saved groups")
+            return
+        }
+        pointer = center(coordinator.tileRect(currentSource))
+        press(currentSource)
+        press(currentSource)
+        check(coordinator.groupPanel == nil, "Clicking the originating folder twice did not close it")
+        press(currentSource)
+        pointer = center(coordinator.tileRect(currentSibling))
+        press(currentSibling)
+        check(coordinator.fixtureCurrentGroup?.tiles.first?.groupID == other.id,
+              "Clicking another group did not switch directly to its members")
+        coordinator.dismissPopups()
+        print("Verified member mouse-up activation, source corridor, per-screen auto-hide, re-entry, sustained exit and group toggles")
     }
 
     func ensureTwoBadgeTestRows() {

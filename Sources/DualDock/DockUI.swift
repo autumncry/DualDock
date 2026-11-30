@@ -183,6 +183,20 @@ final class DockStripView: NSView {
     private(set) var tiles: [DockTile] = []
     var settingsAction: (() -> Void)?
     var pointerIsOccluded: ((NSPoint) -> Bool)?
+    var holdsMagnification = false {
+        didSet {
+            guard holdsMagnification != oldValue else { return }
+            if holdsMagnification {
+                displayLink?.isPaused = true
+                animationTiming.pause()
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.holdsMagnification else { return }
+                    self.updatePointer(force: true)
+                }
+            }
+        }
+    }
     var resizeInteractionAllowed: (() -> Bool)?
     var onResizeBegan: (() -> Void)?
     var onResizeChanged: ((DockManualSizing) -> Void)?
@@ -395,7 +409,7 @@ final class DockStripView: NSView {
             // indicators must follow the new folder silhouette as well.
             _ = installBaseGeometry(preservingOffset: scrollOffset)
         }
-        return boundsChanged && presentation?.style.spacingPercent != nil
+        return boundsChanged
     }
 
     func refreshLanguage() {
@@ -765,7 +779,7 @@ final class DockStripView: NSView {
         else if interactionDepth == 0 { updatePointer(force: true); startAnimation() }
     }
     private func startAnimation() {
-        guard page == .apps, pagingProgress == nil, interactionDepth == 0, window != nil else { return }
+        guard !holdsMagnification, page == .apps, pagingProgress == nil, interactionDepth == 0, window != nil else { return }
         if isGroup || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             updateWaveTarget()
             if let targetGeometry { currentGeometry = targetGeometry; apply(targetGeometry) }
@@ -786,7 +800,7 @@ final class DockStripView: NSView {
     /// The display-link callback supplies time and input explicitly so animation
     /// frames can also be replayed without sending events to the desktop.
     func advanceAnimation(at timestamp: TimeInterval, pointer: NSPoint, buttonsPressed: Bool) {
-        guard resizeSession == nil, interactionDepth == 0, let geometry = currentGeometry else {
+        guard !holdsMagnification, resizeSession == nil, interactionDepth == 0, let geometry = currentGeometry else {
             displayLink?.isPaused = true; animationTiming.pause(); return
         }
         if pointerIsOccluded?(pointer) == true { pauseForPointerOcclusion(); updateMousePassthrough(at: pointer); return }

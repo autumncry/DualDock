@@ -12,7 +12,10 @@ struct DockHelpSettingsView: View {
                     }
                     Divider()
                     guideRow(localize("整理应用", "Organize apps"), symbol: "folder") {
-                        Text(localize("从 Finder 拖入应用，也可在“通用”中添加。将图标拖到另一个图标中央，稍作停留再松开即可成组。右键点按活动应用，选“加入应用组”可直接收入已有分组。点击分组可展开，右键可重命名或拆分。", "Drag apps from Finder or add them in General. Hold an icon over another, then release to make a group. To add a running app to an existing group, right-click it and choose Add to App Group. Click a group to expand it or right-click to rename or ungroup it."))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(localize("从 Finder 拖入应用，也可在“通用”中添加。将图标拖到另一个图标中央，稍作停留再松开即可成组。右键点按活动应用可加入已有分组，右键点按分组可重命名或拆分。", "Drag apps from Finder or add them in General. Hold an icon over another and release to create a group. Right-click a running app to add it to an existing group, or right-click a group to rename or ungroup it."))
+                            Text(localize("点击文件夹展开。点击组内应用后，指针停在文件夹、成员或窗口预览上时会保持展开。移开片刻后收起，再点文件夹也可立即收起。", "Click a folder to open it. After you click a member, the folder stays open while the pointer is over its icon, its members, or their previews. Move away briefly to close it, or click the folder again to close it immediately."))
+                        }
                     }
                     Divider()
                     guideRow(localize("点击应用图标", "Clicking app icons"), symbol: "macwindow") {

@@ -13,13 +13,12 @@ public struct DockVisibilityPolicy: Sendable {
     @discardableResult
     public mutating func update(now: TimeInterval, fullscreen: Bool, autoHide: Bool,
                                 maximized: Bool, autoHideDock: Bool = false, pointerAtEdge: Bool,
-                                pointerInsideDock: Bool, interacting: Bool) -> Bool {
+                                pointerInsideDock: Bool, interacting: Bool, holdsGroupInteraction: Bool = false) -> Bool {
         if fullscreen != wasFullscreen {
             wasFullscreen = fullscreen
             edgeEnteredAt = nil
             lastEngagedAt = nil
-            // A revealed ordinary Dock or popup must not carry visibility into
-            // a newly entered fullscreen Space. It needs a fresh edge dwell.
+            // Entering another Space normally requires a fresh edge dwell.
             if fullscreen || autoHideDock { isVisible = false }
         }
         guard fullscreen || autoHideDock || (autoHide && maximized) else {
@@ -28,7 +27,9 @@ public struct DockVisibilityPolicy: Sendable {
             lastEngagedAt = nil
             return true
         }
-        if isVisible && (interacting || pointerInsideDock || pointerAtEdge) {
+        // Opening a member can switch Spaces while the pointer still owns the
+        // folder. Its Dock must stay with it, even after a Space reset.
+        if holdsGroupInteraction || (isVisible && (interacting || pointerInsideDock || pointerAtEdge)) {
             isVisible = true
             lastEngagedAt = now
             edgeEnteredAt = nil

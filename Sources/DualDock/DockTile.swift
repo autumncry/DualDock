@@ -154,6 +154,14 @@ final class DockTile: NSView, NSDraggingSource {
     var visibleContentBounds: NSRect { explicitContentBounds ?? visualIconBounds }
     var interactionBounds: NSRect { explicitHitBounds ?? bounds }
 
+    var paintedGroupBounds: NSRect {
+        let folder = DockFolderArtwork.body(in: visualIconBounds, style: store.configuration.folderAppearance.style)
+        guard let label = store.badgeLabel(for: entry),
+              let badge = badgeRenderer.frame(label, in: visibleContentBounds, tileBounds: bounds,
+                                              hitBounds: interactionBounds, scale: CGFloat(badgeScale)) else { return folder }
+        return folder.union(badge)
+    }
+
     var runningIndicatorBounds: NSRect {
         explicitDotBounds ?? NSRect(x: bounds.midX - 2 * unitScale, y: 2 * unitScale,
                                      width: 4 * unitScale, height: 4 * unitScale)
@@ -550,37 +558,53 @@ struct DockBadgeRenderer {
 
     private var lastLayout: TextLayout?
 
-    mutating func draw(_ label: String, in icon: NSRect, tileBounds: NSRect,
-                       hitBounds: NSRect, scale: CGFloat) {
+    mutating func frame(_ label: String, in icon: NSRect, tileBounds: NSRect,
+                        hitBounds: NSRect, scale: CGFloat) -> NSRect? {
+        measurement(label, in: icon, tileBounds: tileBounds, hitBounds: hitBounds, scale: scale)?.frame
+    }
+
+    private mutating func measurement(_ label: String, in icon: NSRect, tileBounds: NSRect,
+                                      hitBounds: NSRect, scale: CGFloat) -> (frame: NSRect, text: TextLayout?)? {
         // Optical spacing can overlap transparent image canvases. Restrict
         // the badge to this tile's ownership even on a vertical, gapless Dock.
         let area = tileBounds.intersection(hitBounds)
         let visible = icon.intersection(area)
-        guard !visible.isEmpty, !visible.isNull, let context = NSGraphicsContext.current?.cgContext else { return }
+        guard !visible.isEmpty, !visible.isNull else { return nil }
         let range = DockConfiguration.badgeScaleRange
         let factor = scale.isFinite ? min(CGFloat(range.upperBound), max(CGFloat(range.lowerBound), scale)) : 1
-        NSColor.systemRed.setFill()
         if min(icon.width, icon.height) < 18 {
             let side = min(visible.width, visible.height)
             let diameter = min(side, min(6, max(2, side * 0.35)) * factor)
-            let dot = NSRect(x: visible.maxX - diameter, y: visible.maxY - diameter,
-                             width: diameter, height: diameter)
-            NSBezierPath(ovalIn: dot).fill()
-            return
+            return (NSRect(x: visible.maxX - diameter, y: visible.maxY - diameter,
+                           width: diameter, height: diameter), nil)
         }
 
         let right = min(visible.maxX, tileBounds.maxX - 1)
         let top = min(area.maxY, tileBounds.maxY - 1, icon.maxY + 2 * icon.width / 48)
         let availableWidth = right - visible.minX
         let availableHeight = top - visible.minY
-        guard availableWidth > 0, availableHeight > 0 else { return }
+        guard availableWidth > 0, availableHeight > 0 else { return nil }
 
         let layout = textLayout(label, iconWidth: icon.width,
                                 widthLimit: max(12, min(tileBounds.width - 2, icon.width * 0.88)))
         let fitted = min(factor, availableWidth / layout.size.width, availableHeight / layout.size.height)
+        return (NSRect(x: right - layout.size.width * fitted, y: top - layout.size.height * fitted,
+                       width: layout.size.width * fitted, height: layout.size.height * fitted), layout)
+    }
+
+    mutating func draw(_ label: String, in icon: NSRect, tileBounds: NSRect,
+                       hitBounds: NSRect, scale: CGFloat) {
+        guard let context = NSGraphicsContext.current?.cgContext,
+              let (badge, layout) = measurement(label, in: icon, tileBounds: tileBounds, hitBounds: hitBounds, scale: scale) else { return }
+        NSColor.systemRed.setFill()
+        guard let layout else {
+            NSBezierPath(ovalIn: badge).fill()
+            return
+        }
+        let fitted = badge.height / layout.size.height
         context.saveGState()
         defer { context.restoreGState() }
-        context.translateBy(x: right - layout.size.width * fitted, y: top - layout.size.height * fitted)
+        context.translateBy(x: badge.minX, y: badge.minY)
         context.scaleBy(x: fitted, y: fitted)
         let rect = NSRect(origin: .zero, size: layout.size)
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
