@@ -2,6 +2,10 @@ import AppKit
 import DualDockCore
 import SwiftUI
 
+extension NSUserInterfaceItemIdentifier {
+    static let focusTimerAnchor = Self("DualDock.FocusTimer.Anchor")
+}
+
 private struct ToolShelfEdgeKey: EnvironmentKey {
     static let defaultValue = DockEdge.bottom
 }
@@ -15,8 +19,9 @@ extension EnvironmentValues {
 
 extension View {
     /// An inward-facing transient detail, anchored to this control's actual display.
-    func toolCardPopover<Detail: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Detail) -> some View {
-        background(ToolCardAnchor(presented: isPresented, detail: content))
+    func toolCardPopover<Detail: View>(isPresented: Binding<Bool>, anchorID: NSUserInterfaceItemIdentifier? = nil,
+                                       @ViewBuilder content: @escaping () -> Detail) -> some View {
+        background(ToolCardAnchor(presented: isPresented, anchorID: anchorID, detail: content))
     }
 }
 
@@ -73,6 +78,7 @@ private final class ToolCardAnchorView: NSView {
 
 private struct ToolCardAnchor<Detail: View>: NSViewRepresentable {
     @Binding var presented: Bool
+    let anchorID: NSUserInterfaceItemIdentifier?
     let detail: () -> Detail
 
     func makeCoordinator() -> ToolCardPresenter { ToolCardPresenter() }
@@ -87,6 +93,7 @@ private struct ToolCardAnchor<Detail: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: ToolCardAnchorView, context: Context) {
+        nsView.identifier = anchorID
         let env = context.environment
         context.coordinator.update(anchor: nsView, edge: env.toolShelfEdge, presented: $presented) {
             AnyView(detail()

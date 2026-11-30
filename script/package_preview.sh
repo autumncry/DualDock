@@ -30,6 +30,7 @@ info.update(CFBundleName="DualDock", CFBundleDisplayName="DualDock",
 Path(sys.argv[2]).write_bytes(plistlib.dumps(info, sort_keys=False))
 PYTHON
 cp "$root/Resources/AppIcon.icns" "$root/LICENSE" "$app/Contents/Resources"
+cp "$root/Sources/DualDock/Sounds/FocusRing.wav" "$app/Contents/Resources/"
 for language in "$root"/Resources/*.lproj; do ditto "$language" "$app/Contents/Resources/$(basename "$language")"; done
 codesign --force --sign - --identifier local.ronny.DualDockPreview \
   --requirements '=designated => identifier "local.ronny.DualDockPreview"' "$app" >&2

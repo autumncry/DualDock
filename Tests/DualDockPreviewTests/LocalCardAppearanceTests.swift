@@ -34,6 +34,50 @@ final class LocalCardAppearanceTests: XCTestCase {
         }
     }
 
+    func testSystemShelfCyclesAtFiveSecondBoundaries() {
+        for (second, expected) in [(0.0, SystemShelfMetric.cpu), (4.99, .cpu), (5.0, .memory),
+                                   (9.99, .memory), (10.0, .cpu), (60.0, .cpu)] {
+            XCTAssertEqual(SystemShelfMetric.at(Date(timeIntervalSinceReferenceDate: second)), expected)
+        }
+    }
+
+    func testSystemAndDiskFacesRetainTheirSymbolAtOneAndTwoSlots() async throws {
+        let memory = SystemByteUsage(used: 12, total: 16)
+        for language in [AppLanguage.simplifiedChinese, .english] {
+            let dark = language == .simplifiedChinese
+            for (span, width) in [(1, 40.0), (2, 85.0), (3, 135.0)] {
+                func tile<V: View>(_ face: V) -> some View {
+                    face.padding(.horizontal, span == 1 ? 2 : 5)
+                        .frame(width: width, height: 43)
+                        .toolShelfTileSurface(radius: 9)
+                }
+                let sheet = HStack(spacing: 5) {
+                    tile(SystemStatusFace(metric: .cpu, cpu: 42, memory: memory, span: span, horizontal: true))
+                    tile(SystemStatusFace(metric: .memory, cpu: 42, memory: memory, span: span, horizontal: true))
+                    tile(StorageShelfFace(free: 23_430_000_000, span: span, horizontal: true))
+                }
+                .padding(5)
+                .environment(\.dualDockLanguage, language)
+                .environment(\.locale, Locale(identifier: language.rawValue))
+                let bitmap = try await render(sheet, dark: dark)
+                let scale = CGFloat(bitmap.pixelsWide) / (3 * width + 20)
+                for tileIndex in 0..<3 {
+                    let start = Int((5 + CGFloat(tileIndex) * (width + 5)) * scale)
+                    let end = Int(CGFloat(start) + width * scale)
+                    var tinted = 0
+                    for y in 0..<bitmap.pixelsHigh {
+                        for x in start..<end {
+                            guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                            if c.greenComponent > c.redComponent + 0.15 { tinted += 1 }
+                        }
+                    }
+                    XCTAssertGreaterThan(tinted, 5, "Missing resource glyph in slot \(tileIndex) at \(width) pt")
+                }
+                try keep(bitmap, name: "system-disk-\(span)-\(language.rawValue)")
+            }
+        }
+    }
+
     func testBatteryGaugeRepresentsTheMeasuredFraction() async throws {
         var greenPixels: [Int] = []
         for level in [0.0, 26.0, 86.0, 100.0] {

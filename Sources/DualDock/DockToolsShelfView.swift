@@ -75,7 +75,8 @@ private struct DockToolTile: View {
                 }
             } else if card.kind.isLocalMetric {
                 LocalToolCardView(kind: card.kind, metrics: store.metrics, span: slot.span,
-                                  horizontal: horizontal, visible: store.visibleDisplays.contains(displayID)) { open in
+                                  horizontal: horizontal, visible: store.visibleDisplays.contains(displayID),
+                                  displayID: displayID) { open in
                     store.setDetailOpen(open, cardID: card.id, on: displayID)
                 }
             } else if card.kind == .music {

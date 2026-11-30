@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var store: AppStore!
     var coordinator: DisplayCoordinator!
     private var toolsStore: DockToolsStore!
+    private var focusReminder: FocusReminderController?
     private var settingsController: SettingsWindowController?
     var statusItem: NSStatusItem?
     private var diagnosticsTimer: Timer?
@@ -97,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         toolsStore = DockToolsStore(directory: directory)
         coordinator = DisplayCoordinator(store: store, tools: toolsStore, pageStateDirectory: directory)
+        focusReminder = FocusReminderController(metrics: toolsStore.metrics, placement: { [weak self] display in
+            self?.coordinator.focusReminderPlacement(on: display)
+        })
         NotificationCenter.default.addObserver(self, selector: #selector(openToolSettings),
                                                name: .showDualDockToolsSettings, object: nil)
         coordinator.showSettings = { [weak self] in self?.openSettings() }
@@ -167,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         diagnosticsTimer?.invalidate()
+        focusReminder?.stop()
         settingsController?.stop()
         coordinator?.stop()
         toolsStore?.stop()

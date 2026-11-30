@@ -28,6 +28,11 @@ final class LocalToolMetrics: ObservableObject {
     private static let maxFocusSeconds = TimeInterval(focusMinuteRange.upperBound * 60)
 
     @Published private var timer: SavedTimer
+    var focusReminderPending: Bool { timer.reminderPending == true }
+    var focusDisplayID: String? { timer.displayID }
+    var focusReminderPublisher: AnyPublisher<Bool, Never> {
+        $timer.map { $0.reminderPending == true }.removeDuplicates().eraseToAnyPublisher()
+    }
     var focusDuration: TimeInterval { timer.duration }
     var focusRemaining: TimeInterval {
         guard let end = timer.end else { return timer.remaining }
@@ -54,6 +59,9 @@ final class LocalToolMetrics: ObservableObject {
         // Earlier versions inferred pause from a shorter remaining time. The flag
         // also preserves a pause made immediately after the session started.
         var paused: Bool? = nil
+        var displayID: String? = nil
+        var reminderPending: Bool? = nil
+        var didRing: Bool? = nil
     }
 
     private let file: URL
@@ -77,14 +85,18 @@ final class LocalToolMetrics: ObservableObject {
             let date = now()
             let deadline = min(end, date.addingTimeInterval(Self.maxFocusSeconds))
             let seconds = max(0, deadline.timeIntervalSince(date))
-            timer = SavedTimer(duration: duration, remaining: seconds, end: seconds > 0 ? deadline : nil)
+            timer = SavedTimer(duration: duration, remaining: seconds, end: seconds > 0 ? deadline : nil,
+                               displayID: saved?.displayID, reminderPending: seconds == 0 ? true : nil)
         } else {
             // An extended, paused session can have more time left than the next session's preset.
             let limit = saved?.paused == true ? Self.maxFocusSeconds : duration
             let remaining = min(limit, max(0, saved?.remaining ?? duration))
             timer = SavedTimer(duration: duration, remaining: remaining, end: nil,
-                               paused: saved?.paused ?? (remaining > 0 && remaining < duration))
+                               paused: saved?.paused ?? (remaining > 0 && remaining < duration),
+                               displayID: saved?.displayID, reminderPending: remaining == 0 ? saved?.reminderPending : nil,
+                               didRing: saved?.didRing)
         }
+        if focusReminderPending && saved?.end != nil { persistTimer() }
         scheduleCompletion()
     }
 
@@ -118,16 +130,20 @@ final class LocalToolMetrics: ObservableObject {
         guard inSession else { return SavedTimer(duration: target, remaining: target, end: nil) }
         let deadline = timer.end != nil && target > 0 ? date.addingTimeInterval(target) : nil
         return SavedTimer(duration: focusDuration, remaining: target, end: deadline,
-                          paused: deadline == nil && target > 0)
+                          paused: deadline == nil && target > 0, displayID: focusDisplayID,
+                          reminderPending: target == 0 ? true : nil)
     }
 
-    func toggleFocus() {
+    func toggleFocus(on displayID: String? = nil) {
         if focusPhase == .running {
             let remaining = focusRemaining
-            timer = SavedTimer(duration: focusDuration, remaining: remaining, end: nil, paused: remaining > 0)
+            timer = SavedTimer(duration: focusDuration, remaining: remaining, end: nil, paused: remaining > 0,
+                               displayID: focusDisplayID, reminderPending: remaining == 0 ? true : nil)
         } else {
             let remaining = focusRemaining > 0 ? focusRemaining : focusDuration
-            timer = SavedTimer(duration: focusDuration, remaining: remaining, end: now().addingTimeInterval(remaining))
+            let origin = focusPhase == .paused ? (focusDisplayID ?? displayID) : (displayID ?? focusDisplayID)
+            timer = SavedTimer(duration: focusDuration, remaining: remaining, end: now().addingTimeInterval(remaining),
+                               displayID: origin)
         }
         persistTimer()
         scheduleCompletion()
@@ -139,12 +155,33 @@ final class LocalToolMetrics: ObservableObject {
         persistTimer()
     }
 
+    func takeFocusRing() -> Bool {
+        guard focusReminderPending, timer.didRing != true else { return false }
+        timer.didRing = true
+        persistTimer()
+        return true
+    }
+
     private func persistTimer() {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(timer).write(to: file, options: .atomic)
         } catch {
             NSLog("DualDock: could not save focus timer (%@)", (error as NSError).domain)
+        }
+    }
+
+    /// The save file records a wall-clock deadline. Reconcile it on wake and
+    /// clock changes as well as when the original sleep completes.
+    func synchronizeFocusDeadline() {
+        guard let end = focusEndsAt else { return }
+        if end <= now() {
+            completion?.cancel()
+            timer = SavedTimer(duration: focusDuration, remaining: 0, end: nil,
+                               displayID: focusDisplayID, reminderPending: true)
+            persistTimer()
+        } else {
+            scheduleCompletion()
         }
     }
 
@@ -155,8 +192,7 @@ final class LocalToolMetrics: ObservableObject {
         completion = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, self.focusEndsAt == end else { return }
-            self.timer = SavedTimer(duration: self.focusDuration, remaining: 0, end: nil)
-            self.persistTimer()
+            self.synchronizeFocusDeadline()
         }
     }
 

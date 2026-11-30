@@ -13,6 +13,7 @@ let package = Package(
         .executableTarget(
             name: "DualDock",
             dependencies: ["DualDockCore", .product(name: "Sparkle", package: "Sparkle")],
+            resources: [.copy("Sounds/FocusRing.wav")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .testTarget(name: "DualDockCoreTests", dependencies: ["DualDockCore"]),

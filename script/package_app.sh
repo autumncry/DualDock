@@ -44,6 +44,7 @@ for LANGUAGE_DIR in "$ROOT_DIR"/Resources/*.lproj; do
   ditto "$LANGUAGE_DIR" "$STAGED_APP/Contents/Resources/$(basename "$LANGUAGE_DIR")"
 done
 cp "$ROOT_DIR/LICENSE" "$STAGED_APP/Contents/Resources/LICENSE.txt"
+cp "$ROOT_DIR/Sources/DualDock/Sounds/FocusRing.wav" "$STAGED_APP/Contents/Resources/"
 if [ ! -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
   xcrun swift "$ROOT_DIR/script/make_icon.swift" "$ROOT_DIR/Resources" >&2
   iconutil -c icns "$ROOT_DIR/Resources/AppIcon.iconset" -o "$ROOT_DIR/Resources/AppIcon.icns" >&2
