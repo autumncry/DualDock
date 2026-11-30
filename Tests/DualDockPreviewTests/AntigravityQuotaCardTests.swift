@@ -66,7 +66,7 @@ final class AntigravityQuotaCardTests: XCTestCase {
         XCTFail("The quota interaction did not finish")
     }
 
-    func testPreviewIsPassiveAndEachCardClickRefreshesAndOpensDetails() async throws {
+    func testPreviewIsPassiveAndReopeningFreshGeminiOnEitherDisplayReusesTheReading() async throws {
         let counter = Usage()
         let service = try makeService { await counter.read() }
         defer { service.stop() }
@@ -81,7 +81,7 @@ final class AntigravityQuotaCardTests: XCTestCase {
         XCTAssertEqual(initialRequests, 0)
         XCTAssertNil(service.selected(.gemini))
 
-        for (index, language) in [AppLanguage.simplifiedChinese, .english].enumerated() {
+        for language in [AppLanguage.simplifiedChinese, .english] {
             var detailOpened = false
             let card = AIQuotaCardView(provider: .gemini, service: service, span: 3, horizontal: true) {
                 detailOpened = $0
@@ -89,12 +89,16 @@ final class AntigravityQuotaCardTests: XCTestCase {
             let (panel, _) = window(for: card, size: size)
             defer { panel.close() }
             try await clickAfterLayout(panel)
-            let expected = 90 - Double(index + 1)
-            try await waitFor { detailOpened && service.selected(.gemini)?.remainingPercent == expected }
+            try await waitFor { detailOpened && !service.isRefreshing(.gemini) && service.selected(.gemini) != nil }
+            XCTAssertEqual(service.selected(.gemini)?.remainingPercent, 89)
             let requests = await counter.requests
-            XCTAssertEqual(requests, index + 1)
+            XCTAssertEqual(requests, 1, "Reopening the tool must reuse the five-hour reading")
             XCTAssertEqual(service.snapshots[.gemini]?.windows.count, 2)
             XCTAssertNotNil(service.selected(.gemini)?.reset)
+            if let popup = panel.childWindows?.compactMap({ $0 as? DockToolDetailPanel }).first {
+                popup.cancelOperation(nil)
+                try await waitFor { !detailOpened }
+            }
             panel.orderOut(nil)
         }
     }

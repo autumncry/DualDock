@@ -24,10 +24,12 @@
 
 ## AI 余量
 
-在组件库选择「AI」，把所需服务加入草稿并确定。点击实际 Dock 上的额度卡连接数据。未连接、暂无数据、读数过期和额度耗尽会分别显示。各屏共享查询，详情可以固定要在 Dock 显示的窗口或模型。
+在组件库的「AI」分类添加额度卡。首次点开时读取额度。在详情里用图钉选定周期或模型，Dock 就会显示其余额和重置倒计时。详情显示本地重置时间；服务只提供日期时，按原样显示日期。
 
-- **Codex** 点卡片即可读取本机 Codex 的已登录 ChatGPT 账号额度。DualDock 优先查找 Codex 桌面端自带的程序，也支持常见的命令行安装路径。首次未登录时，在 Codex 中登录后点刷新。
-- **Claude Code** 点击卡片后调用本机的官方 Claude Code 内置 `/usage`。不用等待一次模型回复。官方 CLI 可以复用近期缓存，因此「读取于」表示本机读取时间。使用 Claude.ai 订阅账号；API key 会话的费用与 token 数不能换算成订阅余额。本次已验证 Claude Code 2.1.332。其他版本可在终端打开官方 `/usage` 查看。已连接的状态行提供单独标注的备用读数。曾在试用版启用状态行的用户可在新版额度卡中点击「启用备用状态行」。确认后将接替可验证的旧回调并保留原有命令。如果旧安装无法验证，请退出新版，在原试用版中断开状态行，退出试用版后回到新版重新启用。
+每张卡可分别选择每小时、每 5 小时（默认）或手动刷新。各屏共享最近一次读数，重启 DualDock 后也能继续显示。在自动模式下，卡片可见时会在间隔到期或额度重置后更新。点详情右上角的刷新箭头可立即查询。
+
+- **Codex** 读取本机 Codex 已登录的 ChatGPT 账号额度。DualDock 优先查找 Codex 桌面端自带的程序，也支持常见的命令行安装路径。首次未登录时，在 Codex 中登录后点刷新。
+- **Claude Code** 通过本机官方 CLI 的 `/usage` 读取额度。不用等待一次模型回复。官方 CLI 可以复用近期缓存，因此「读取于」表示本机读取时间。使用 Claude.ai 订阅账号；API key 会话的费用与 token 数不能换算成订阅余额。本次已验证 Claude Code 2.1.332。其他版本可在终端打开官方 `/usage` 查看。已连接的状态行提供单独标注的备用读数。曾在试用版启用状态行的用户可在新版额度卡中点击「启用备用状态行」。确认后将接替可验证的旧回调并保留原有命令。如果旧安装无法验证，请退出新版，在原试用版中断开状态行，退出试用版后回到新版重新启用。
 - **Cursor** 首次打开卡片时选择自己的套餐。旧版 Cursor 套餐使用官方 Cursor CLI 的交互用量页（试验性），需要单独登录 Cursor CLI。X 共享额度仅适用于 Cursor 与 Grok 属于同一 X 订阅的账户。CLI 返回周期、百分比或重置日期时按原始精度展示。没有套餐读数时可以打开官方用量页；付费卡的真账号余额及重置日期本次未作实号对照。[Cursor 官方额度说明](https://cursor.com/help/models-and-usage/usage-limits)
 - **Gemini 额度 · Antigravity** 使用本机 Antigravity CLI 已登录的账号，显示 Gemini 模型共享的额度和重置时间。
 
@@ -35,9 +37,9 @@
 
 1. 首次使用时，在终端运行 `agy`，按 Google 提示登录。若已在这台 Mac 登录，可直接打开工具页。查询需要 Antigravity CLI 1.1.11 或更高版本。[Antigravity 安装与登录](https://antigravity.google/docs/install/)
 2. 在「设置 → Dock → 工具页」点「编辑」，从「AI」加入「Gemini 额度 · Antigravity」并确定。之前已添加 Gemini 卡片的用户可直接使用原来的位置。
-3. 点击实际 Dock 上的卡片即可查询。详情展示服务返回的剩余额度、重置时间和本次更新时间；保持面板展开时，也可以点「刷新」。图钉决定 Dock 优先显示哪个周期。[额度与重置规则](https://antigravity.google/docs/cli/commands/usage/)
+3. 首次点开 Gemini 卡片获取读数。随后打开卡片会显示缓存；需要最新余额时点右上角的刷新箭头。[额度与重置规则](https://antigravity.google/docs/cli/commands/usage/)
 
-DualDock 调用官方只读命令 `agy -p /usage --output-format json`。每次点击查询时复用 CLI 登录状态，不会发起模型对话。已有的 Gemini CLI 手动快照可在详情里单独查看。[Google 版本说明](https://antigravity.google/docs/changelog#rel-cli-1.1.11)
+DualDock 通过官方命令 `agy -p /usage --output-format json` 读取已登录账号的用量。已有的 Gemini CLI 手动快照可在详情里单独查看。[Google 版本说明](https://antigravity.google/docs/changelog#rel-cli-1.1.11)
 
 ## 屏幕录制权限
 

@@ -52,7 +52,11 @@ final class AntigravityRefreshTests: XCTestCase {
         let first = await client.calls
         XCTAssertEqual(first, 1)
         XCTAssertEqual(service.selected(.gemini)?.remainingPercent, 89)
-        XCTAssertEqual(try Data(contentsOf: file), legacy, "A query should not write quota or account data to disk")
+        let cached = AIQuotaService(directory: dir, environment: environment)
+        XCTAssertEqual(cached.selected(.gemini)?.remainingPercent, 89)
+        XCTAssertEqual(cached.importedGeminiSnapshot?.windows.first?.remainingPercent, 25)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber, 0o600)
+        cached.stop()
 
         service.pin("gemini-weekly", for: .gemini)
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -75,6 +79,8 @@ final class AntigravityRefreshTests: XCTestCase {
         let reopened = AIQuotaService(directory: dir, environment: environment)
         defer { reopened.stop() }
         XCTAssertNil(reopened.selected(.gemini))
+        XCTAssertEqual(reopened.importedGeminiSnapshot?.windows.first?.remainingPercent, 25)
+        reopened.disconnect(.gemini)
         XCTAssertEqual(reopened.importedGeminiSnapshot?.windows.first?.remainingPercent, 25)
     }
 }

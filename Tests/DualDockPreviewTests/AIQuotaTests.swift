@@ -146,7 +146,7 @@ final class AIQuotaTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start),3)
     }
 
-    @MainActor func testCodexConsentSharedAcrossDisplaysAndRestoredWithoutStaleReadings() async throws {
+    @MainActor func testCodexConsentAndCachedReadingAreSharedAcrossDisplaysAndRestored() async throws {
         let base=try scratch();let moment=now
         actor Count { var value=0;func add(){value+=1} }
         let calls=Count()
@@ -164,7 +164,10 @@ final class AIQuotaTests: XCTestCase {
         XCTAssertEqual(service.selected(.codex)?.remainingPercent,78)
         service.stop()
         let restored=AIQuotaService(directory:base,environment:env)
-        XCTAssertTrue(restored.isConnected(.codex));XCTAssertNil(restored.selected(.codex))
+        XCTAssertTrue(restored.isConnected(.codex))
+        XCTAssertEqual(restored.selected(.codex)?.remainingPercent, 78)
+        restored.setVisible([.codex], on: "internal")
+        XCTAssertFalse(restored.isRefreshing(.codex))
         restored.stop()
     }
 }

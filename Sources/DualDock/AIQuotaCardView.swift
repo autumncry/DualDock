@@ -15,20 +15,25 @@ extension AIQuotaProvider {
     }
 }
 
-private func quotaReset(_ date: Date, language: AppLanguage) -> String {
-    let f = DateComponentsFormatter();f.unitsStyle = .abbreviated
-    var calendar = Calendar.current
-    calendar.locale = Locale(identifier: language.rawValue)
-    f.calendar = calendar
-    f.allowedUnits = [.day,.hour,.minute];f.maximumUnitCount = 2
-    let interval = date.timeIntervalSinceNow
-    guard interval > 0 else { return language("等待更新","Awaiting update") }
-    let remaining = f.string(from:max(60,interval)) ?? ""
-    return language("\(remaining)后重置","Resets in \(remaining)")
+/// Tick at the reset second within each minute, including the reset itself.
+/// These ticks update text only; fetching is owned by the quota service.
+private struct QuotaMinuteClock<Content: View>: View {
+    let reset: Date?
+    @ViewBuilder let content: (Date) -> Content
+
+    var body: some View {
+        let now = Date.now
+        if let reset, reset > now {
+            let minutes = ceil(reset.timeIntervalSince(now) / 60)
+            let anchor = reset.addingTimeInterval(-minutes * 60)
+            TimelineView(.periodic(from: anchor, by: 60)) { context in content(context.date) }
+        } else {
+            content(now)
+        }
+    }
 }
 
-/// A passive face shared with Settings. Rendering it neither connects providers
-/// nor reads the pasteboard, requests credentials, or schedules a refresh.
+/// A passive face shared with Settings. Rendering it never contacts a provider.
 struct AIQuotaPreviewView: View {
     @Environment(\.dualDockLanguage) private var language
     let provider: AIQuotaProvider
@@ -36,53 +41,102 @@ struct AIQuotaPreviewView: View {
     let span: Int
     var horizontal: Bool = true
 
-    private var summary: String {
-        if let w = service.selected(provider) {
-            return service.isExpired(w) ? language("等待更新","Awaiting update") : w.amount
-        }
+    private var status: String {
         if provider == .cursor && service.cursorSource == nil { return language("选择套餐", "Choose plan") }
         if service.isRefreshing(provider) { return language("查询中", "Loading") }
         if service.issues[provider] == .signIn { return language("待登录", "Sign in") }
-        return service.issues[provider] == nil ? language("点击刷新", "Click to refresh")
-                                               : language("暂不可用", "Unavailable")
+        return service.issues[provider] == nil ? language("点击刷新", "Click to refresh") : language("暂不可用", "Unavailable")
     }
-    private var caption: String {
-        if service.isRefreshing(provider) { return language("正在刷新", "Refreshing…") }
-        if let win = service.selected(provider) {
-            if service.isExpired(win) { return win.title(in: language) }
-            if service.isStale(provider) { return language("上次读数","Last reading") }
-            if span >= 3, let reset = win.reset { return quotaReset(reset, language: language) }
-            return win.title(in: language)
-        }
-        if provider == .gemini { return "Antigravity" }
-        return provider.name
-    }
+
     var body: some View {
-        ViewThatFits(in:.horizontal) {
-            if horizontal && span >= 2 {
-                HStack(spacing:4) {
-                    Image(systemName: provider.symbol)
-                        .font(.system(size: ToolCardStyle.symbolSize, weight: .medium)).foregroundStyle(provider.tint)
-                    VStack(alignment:.leading,spacing:1) {
-                        let selected = service.selected(provider)
-                        Text(provider.name + (selected.map { " · " + $0.title(in: language) } ?? ""))
-                            .font(ToolCardStyle.faceCaption).lineLimit(1)
-                        Text(selected.map { service.isExpired($0) ? summary : language("剩余 ","Left ") + summary } ?? summary)
-                            .font(ToolCardStyle.faceValue).lineLimit(1)
-                        if span >= 3 { Text(caption).font(.system(size:9)).foregroundStyle(.secondary).lineLimit(1) }
+        let window = service.selected(provider)
+        QuotaMinuteClock(reset: window?.reset) { now in
+            if let window {
+                readingFace(window, now: now)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    if horizontal && span >= 2 {
+                        HStack(spacing: 4) {
+                            symbol
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(provider.name).font(ToolCardStyle.faceCaption)
+                                Text(status).font(ToolCardStyle.faceValue)
+                            }
+                        }.fixedSize()
+                    }
+                    VStack(spacing: 2) {
+                        symbol
+                        Text(status).font(ToolCardStyle.compactValue).lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(provider.quotaTitle(in: language))
+                .accessibilityValue(status)
             }
-            VStack(spacing:2) {
-                HStack(spacing:1) {
-                    Image(systemName:provider.symbol).foregroundStyle(provider.tint)
-                    if service.isStale(provider) { Image(systemName:"clock").font(.system(size:8)).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var symbol: some View {
+        Image(systemName: provider.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(provider.tint)
+    }
+
+    private func readingFace(_ window: AIQuotaWindow, now: Date) -> some View {
+        let countdown = window.reset.flatMap { QuotaResetCountdown(reset: $0, now: now) }
+        let expired = window.reset.map { $0 <= now } ?? false
+        let amount = expired ? language("待更新", "Due") : window.amount
+        let resetDate = window.resetDescription.map { language("重置日期：" + $0, "Reset date: " + $0) }
+        let noTime = expired ? language("已到重置时间", "Reset due") : (resetDate ?? language("重置时间未知", "Reset unknown"))
+        let nextReset = countdown.map { language("下次重置：" + $0.compact, "Next reset: " + $0.compact) } ?? noTime
+        let stale = service.isStale(provider)
+        let alignment: HorizontalAlignment = horizontal && span >= 2 ? .leading : .center
+        return VStack(alignment: alignment, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                if horizontal && span >= 3 {
+                    amountRow(title: provider.name + " · " + window.title(in: language), amount: amount, stale: stale)
                 }
-                Text(summary).font(ToolCardStyle.compactValue).lineLimit(1).minimumScaleFactor(0.76)
+                if horizontal && span >= 2 {
+                    amountRow(title: provider.name, amount: amount, stale: stale)
+                }
+                amountRow(title: nil, amount: amount, stale: stale)
+                HStack(spacing: 1) {
+                    Image(systemName: provider.symbol).font(.system(size: 9, weight: .medium)).foregroundStyle(provider.tint)
+                    Text(amount).font(ToolCardStyle.compactValue).lineLimit(1).minimumScaleFactor(0.72)
+                }
             }
-        }.accessibilityElement(children:.ignore)
-            .accessibilityLabel(provider.quotaTitle(in: language))
-            .accessibilityValue(summary + " · " + caption)
+            ViewThatFits(in: .horizontal) {
+                Text(nextReset).fixedSize()
+                if let countdown {
+                    ViewThatFits(in: .vertical) {
+                        VStack(alignment: alignment, spacing: 0) {
+                            Text(language("下次重置", "Next reset"))
+                            Text(countdown.compact)
+                        }.fixedSize()
+                        Text(countdown.compact).fixedSize()
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    Text(countdown.compact).fixedSize()
+                    Text(countdown.compact).fontWidth(.condensed).fixedSize()
+                    Text(countdown.leadingUnit)
+                } else {
+                    Text(expired ? language("待刷新", "Refresh") : language("见详情", "Details"))
+                }
+            }
+            .font(.system(size: 9).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(provider.quotaTitle(in: language))
+        .accessibilityValue([window.title(in: language), amount, nextReset,
+                             stale ? language("上次读数", "Last reading") : nil].compactMap { $0 }.joined(separator: " · "))
+        .help([provider.name, window.title(in: language), nextReset].joined(separator: " · "))
+    }
+
+    private func amountRow(title: String?, amount: String, stale: Bool) -> some View {
+        HStack(spacing: 3) {
+            symbol
+            if let title { Text(title).font(ToolCardStyle.faceCaption) }
+            Text(amount).font(ToolCardStyle.faceValue)
+            if stale { Image(systemName: "clock").font(.system(size: 8)).foregroundStyle(.secondary) }
+        }.fixedSize()
     }
 }
 
@@ -96,14 +150,14 @@ struct AIQuotaCardView: View {
     @State private var detailID = UUID()
     var body: some View {
         Button {
-            service.refresh(provider)
+            service.openCard(provider)
             open = true
         } label: {
             AIQuotaPreviewView(provider:provider,service:service,span:span,horizontal:horizontal)
                 .frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
         }.buttonStyle(.plain)
         .accessibilityIdentifier("DualDock.Quota.Card." + provider.rawValue)
-        .help(provider == .gemini ? L("刷新 Antigravity 的 Gemini 额度", "Refresh Gemini quota from Antigravity")
+        .help(provider == .gemini ? L("查看 Antigravity 的 Gemini 额度", "View Gemini quota from Antigravity")
                                   : L("查看 \(provider.name) 的剩余额度", "View remaining \(provider.name) quota"))
         .toolCardPopover(isPresented: $open) {
             AIQuotaDetail(provider:provider,service:service)
@@ -147,33 +201,8 @@ struct AIQuotaDetail: View {
             if let reading = service.snapshots[provider], !reading.windows.isEmpty {
                 let rows = VStack(alignment: .leading, spacing: 12) {
                     ForEach(reading.windows) { w in
-                        HStack(alignment:.top,spacing:8) {
-                            VStack(alignment:.leading,spacing:3) {
-                                HStack {
-                                    Text(w.title(in: language))
-                                    Spacer()
-                                    let amount = language("剩余 " + w.amount, w.amount + " left")
-                                    Text(service.isExpired(w) ? language("等待更新", "Awaiting update") : amount)
-                                        .font(.system(size: 14, weight: .semibold)).monospacedDigit()
-                                }
-                                if let p = w.remainingPercent, !service.isExpired(w) {
-                                    ToolCardMeter(fraction: p / 100, tint: p <= 20 ? .orange : provider.tint)
-                                }
-                                if let reset = w.reset {
-                                    Text(language("重置 ", "Resets ") + formattedDate(reset))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                } else if let reset = w.resetDescription {
-                                    Text(language("重置日期 ", "Reset date ") + reset)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                } else if provider != .codex {
-                                    Text(language("重置时间暂未提供", "Reset time unavailable"))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Button { service.pin(w.id,for:provider) } label: {
-                                Image(systemName:service.selected(provider)?.id == w.id ? "pin.fill" : "pin")
-                            }.buttonStyle(.plain)
-                                .accessibilityLabel(language("固定此窗口", "Pin this limit to the Dock"))
+                        QuotaMinuteClock(reset: w.reset) { now in
+                            limitRow(w, now: now)
                         }
                     }
                 }
@@ -218,9 +247,26 @@ struct AIQuotaDetail: View {
             case .gemini:
                 AntigravityQuotaStatusView(service: service)
             }
-            if (provider == .codex && service.isConnected(.codex)) || (provider == .claude && service.claudeToken != nil) {
-                Divider()
-                Button(L("断开连接并清除读数", "Disconnect and clear readings")) {
+            Divider()
+            HStack {
+                Text(language("自动刷新", "Auto-refresh"))
+                Spacer()
+                Picker(language("自动刷新", "Auto-refresh"), selection: Binding(
+                    get: { service.refreshInterval(for: provider) },
+                    set: { service.setRefreshInterval($0, for: provider) }
+                )) {
+                    Text(language("每小时", "Every hour")).tag(AIQuotaRefreshInterval.hourly)
+                    Text(language("每 5 小时", "Every 5 hours")).tag(AIQuotaRefreshInterval.fiveHours)
+                    Text(language("手动", "Manual")).tag(AIQuotaRefreshInterval.manual)
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
+                .accessibilityIdentifier("DualDock.Quota." + provider.rawValue + ".Interval")
+            }
+            if service.isConnected(provider) {
+                let action = provider == .gemini
+                    ? language("清除 Antigravity 读数", "Clear Antigravity readings")
+                    : language("断开连接并清除读数", "Disconnect and clear readings")
+                Button(action) {
                     service.disconnect(provider)
                 }
                     .buttonStyle(.link).font(.caption)
@@ -228,6 +274,41 @@ struct AIQuotaDetail: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("DualDock.Quota.Detail." + provider.rawValue)
+    }
+
+    private func limitRow(_ window: AIQuotaWindow, now: Date) -> some View {
+        let expired = window.reset.map { $0 <= now } ?? false
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(window.title(in: language))
+                    Spacer()
+                    Text(expired ? language("等待更新", "Awaiting update") : language("剩余 " + window.amount, window.amount + " left"))
+                        .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                }
+                if let percent = window.remainingPercent, !expired {
+                    ToolCardMeter(fraction: percent / 100, tint: percent <= 20 ? .orange : provider.tint)
+                }
+                if let reset = window.reset {
+                    let time = QuotaResetCountdown.resetTime(reset, in: language)
+                    Text(language("下次重置时间：" + time, "Next reset: " + time))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(QuotaResetCountdown(reset: reset, now: now)?.detail(in: language)
+                         ?? language("已到重置时间，等待读数更新", "Reset due. Awaiting a new reading."))
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                } else if let description = window.resetDescription {
+                    Text(language("下次重置日期：" + description, "Next reset date: " + description))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(language("重置时间暂未提供", "Reset time unavailable"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button { service.pin(window.id, for: provider) } label: {
+                Image(systemName: service.selected(provider)?.id == window.id ? "pin.fill" : "pin")
+            }.buttonStyle(.plain)
+                .accessibilityLabel(language("固定此窗口", "Pin this limit to the Dock"))
+        }
     }
 
     private func formattedDate(_ date: Date) -> String {

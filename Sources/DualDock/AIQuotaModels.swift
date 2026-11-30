@@ -1,5 +1,17 @@
 import Foundation
 
+enum AIQuotaRefreshInterval: String, Codable, CaseIterable {
+    case hourly, fiveHours, manual
+
+    var timeInterval: TimeInterval? {
+        switch self {
+        case .hourly: return 3600
+        case .fiveHours: return 5 * 3600
+        case .manual: return nil
+        }
+    }
+}
+
 enum AIQuotaProvider: String, CaseIterable, Codable, Identifiable {
     case codex, claude, gemini, cursor
     var id: String { rawValue }
@@ -54,7 +66,7 @@ struct AIQuotaSnapshot: Codable, Equatable {
     var sourceIsCached: Bool? = nil
 }
 
-enum AIQuotaError: Error, Equatable {
+enum AIQuotaError: String, Error, Equatable {
     case unavailable, signIn, notInstalled, timeout, invalid, conflict, writeFailed
     case antigravityMissing, antigravityOutdated
     case claudeMissing, claudeUnsupported, claudeHookOwner, cursorMissing, cursorOutdated, grokMissing

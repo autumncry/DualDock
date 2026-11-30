@@ -69,7 +69,7 @@ enum ToolLibraryItem: Hashable, Identifiable {
         case .widget(.codexQuota): return l("查看套餐窗口余量与重置时间", "Plan limits and reset times")
         case .widget(.claudeQuota): return l("查看短周期与每周余量", "Session and weekly limits")
         case .widget(.cursorQuota): return l("按套餐查询余量和重置时间", "Check allowance and reset time for your plan")
-        case .widget(.geminiQuota): return l("点击刷新 Gemini 剩余额度与重置时间", "Refresh Gemini limits and reset times")
+        case .widget(.geminiQuota): return l("Gemini 剩余额度与重置倒计时", "Gemini quota and reset countdown")
         case .widget(.music): return l("查看正在播放的音乐与播放列表", "Now Playing and the current playlist")
         case .widget(.weather): return l("查看所选城市的天气", "Forecast for a city")
         case .widget(.calendar): return l("月视图、周视图与日程", "Month, week and upcoming events")

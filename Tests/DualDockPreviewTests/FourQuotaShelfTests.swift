@@ -135,7 +135,7 @@ final class FourQuotaShelfTests: XCTestCase {
             try await waitFor { !store.quota.isRefreshing(provider) }
         }
         let counts = await readers.calls
-        XCTAssertEqual(counts, ["codex": 2, "gemini": 1, "claude": 1])
+        XCTAssertEqual(counts, ["codex": 1, "gemini": 1, "claude": 1])
         XCTAssertNil(store.quota.cursorSource)
         XCTAssertNil(store.quota.selected(.cursor))
         XCTAssertEqual(store.quota.snapshots[.claude]?.sourceIsCached, true)
@@ -152,6 +152,10 @@ final class FourQuotaShelfTests: XCTestCase {
         await readers.refuseSubscription()
         try await clickShelf(store, card: 2, display: "internal")
         try await clickShelf(store, card: 3, display: "external")
+        XCTAssertEqual(store.quota.selected(.claude)?.remainingPercent, 75)
+        XCTAssertEqual(store.quota.selected(.cursor)?.remainingPercent, 52)
+        store.quota.refresh(.claude)
+        store.quota.refresh(.cursor)
         try await waitFor { !store.quota.isRefreshing(.cursor) && !store.quota.isRefreshing(.claude) }
         for provider in [AIQuotaProvider.cursor, .claude] {
             XCTAssertEqual(store.quota.issues[provider], .signIn)

@@ -8,7 +8,11 @@ Open **Settings → Dock → Tools Page → Edit**. Drag in widgets, move or rem
 
 ## AI quota cards
 
-- **Codex** reads the signed-in ChatGPT account’s limits when you click the card. DualDock finds the desktop app’s bundled client first, then common CLI installations. If prompted, sign in to Codex and refresh the card.
+Open a card for its first reading. Pin a limit or model to show its balance and reset countdown in the Dock. The details show the reset time in your local time zone. When a provider supplies only a date, the card shows that date.
+
+Each card can refresh hourly, every 5 hours (default), or manually. All displays share the latest reading, which also survives an app restart. In automatic mode, a visible card refreshes when its interval elapses or a quota period resets. Click the refresh arrow to fetch a new reading at any time.
+
+- **Codex** reads the signed-in ChatGPT account’s limits. DualDock finds the desktop app’s bundled client first, then common CLI installations. If prompted, sign in to Codex and refresh the card.
 - **Gemini · Antigravity** reads Gemini model quota from Antigravity CLI 1.1.11 or later. Run `agy` once to sign in, then click the card. The refresh button requests another reading. Pin a window to choose which one appears in the Dock.
 - **Claude Code** reads the official CLI’s built-in `/usage` command on verified versions (2.1.332 in this release). A Claude.ai subscription is needed for plan limits. The CLI can return a recent cached result; **Read at** records the local read time. An explicitly connected status line can supply a labeled fallback. If the preview already installed the callback, choose **Connect Claude Code Status Line** in the released app to adopt its verified wrapper and preserve your original command. If verification fails, quit DualDock, disconnect the status line in the previous installation, quit it and reconnect in the release.
 - **Cursor** asks which plan to query. The legacy Cursor CLI option is experimental and reads the official interactive usage screen. Sign in to the Cursor CLI with your Cursor account. Choose the X option only if Cursor and Grok use the same X Subscription. A missing allowance is shown as unavailable. A reset date is displayed with the precision supplied by the service. Paid Cursor balances and reset dates were not verified against a live subscriber in this release. [Cursor plan details](https://cursor.com/help/models-and-usage/usage-limits)
