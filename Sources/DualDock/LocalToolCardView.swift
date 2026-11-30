@@ -446,6 +446,7 @@ struct StorageStatusDetail: View {
 }
 
 struct FocusTimerDetail: View {
+    private static let presets = [5, 10, 20, 25, 45]
     @Environment(\.dualDockLanguage) private var language
     @ObservedObject var metrics: LocalToolMetrics
     @State private var minutesText: String
@@ -471,43 +472,16 @@ struct FocusTimerDetail: View {
 
     var body: some View {
         ToolCardPanel {
-            ToolCardHeading(language("专注计时", "Focus Timer"), symbol: "timer", tint: .accentColor)
-            HStack(alignment: .firstTextBaseline) {
-                if let end = metrics.focusEndsAt {
-                    TimelineView(.periodic(from: .now, by: 1)) { clock in
-                        Text(countdown(end.timeIntervalSince(clock.date))).font(ToolCardStyle.value)
-                    }
-                } else {
-                    Text(countdown(metrics.focusRemaining)).font(ToolCardStyle.value)
-                }
+            ToolCardHeading(language("专注计时", "Focus Timer"), symbol: "timer", tint: .accentColor) {
                 if metrics.focusPhase != .ready {
                     Text(metrics.focusPhase.label(in: language)).font(ToolCardStyle.caption).foregroundStyle(.secondary)
                 }
             }
-
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(language("时长", "Duration"))
-                    Text(language("1–180 分钟", "1–180 minutes")).font(ToolCardStyle.caption)
-                        .foregroundStyle(validMinutes == nil ? Color.red : .secondary)
-                }
-                Spacer()
-                TextField(language("分钟", "Minutes"), text: Binding(get: { minutesText }, set: { input in
-                    minutesText = input
-                    if let value = Int(input) { metrics.setFocusDuration(minutes: value) }
-                }))
-                .frame(width: 46)
-                .multilineTextAlignment(.trailing)
-                .accessibilityLabel(language("专注时长（分钟）", "Focus duration in minutes"))
-                .accessibilityIdentifier("DualDock.Focus.Minutes")
-                Stepper(language("调整分钟数", "Adjust minutes"), value: Binding(
-                    get: { Int(metrics.focusDuration / 60) }, set: { value in
-                        minutesText = String(value)
-                        metrics.setFocusDuration(minutes: value)
-                    }), in: LocalToolMetrics.focusMinuteRange)
-                    .labelsHidden().accessibilityIdentifier("DualDock.Focus.Stepper")
+            TimelineView(.animation(minimumInterval: 1, paused: metrics.focusEndsAt == nil)) { clock in
+                countdownRow(remaining: metrics.focusEndsAt?.timeIntervalSince(clock.date) ?? metrics.focusRemaining)
             }
-            .disabled(!metrics.canSetFocusDuration)
+            presetsRow
+            customDurationRow
 
             HStack {
                 Button(primaryActionTitle) { metrics.toggleFocus() }
@@ -529,5 +503,88 @@ struct FocusTimerDetail: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("DualDock.Focus.Detail")
+    }
+
+    private func countdownRow(remaining: TimeInterval) -> some View {
+        HStack(spacing: 6) {
+            Text(countdown(remaining)).font(ToolCardStyle.value).lineLimit(1)
+            Spacer(minLength: 4)
+            adjustmentButton(minutes: -5)
+            adjustmentButton(minutes: 5)
+        }
+    }
+
+    private func adjustmentButton(minutes: Int) -> some View {
+        let subtract = minutes < 0
+        let label = subtract ? language("减少 5 分钟", "Subtract 5 minutes") : language("增加 5 分钟", "Add 5 minutes")
+        return Button {
+            metrics.adjustFocus(byMinutes: minutes)
+            minutesText = String(Int(metrics.focusDuration / 60))
+        } label: {
+            Text(subtract ? language("−5 分", "−5 min") : language("+5 分", "+5 min"))
+                .monospacedDigit()
+        }
+        .disabled(!metrics.canAdjustFocus(byMinutes: minutes))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(subtract ? "DualDock.Focus.SubtractFive" : "DualDock.Focus.AddFive")
+        .help(label)
+    }
+
+    private var presetsRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(language("常用时长（分钟）", "Presets (minutes)"))
+                .font(ToolCardStyle.caption).foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                ForEach(Self.presets, id: \.self) { minutes in
+                    let selected = metrics.canSetFocusDuration && validMinutes == minutes
+                    Button {
+                        setMinutes(minutes)
+                    } label: {
+                        HStack(spacing: 3) {
+                            if selected {
+                                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                            }
+                            Text(verbatim: String(minutes)).monospacedDigit()
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(selected ? Color.accentColor : nil)
+                    .accessibilityLabel(language("\(minutes) 分钟", "\(minutes) minutes"))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("DualDock.Focus.Preset.\(minutes)")
+                }
+            }
+        }
+        .disabled(!metrics.canSetFocusDuration)
+    }
+
+    private var customDurationRow: some View {
+        HStack(spacing: 6) {
+            Text(language("自定义时长", "Custom duration"))
+            Spacer(minLength: 4)
+            if validMinutes == nil {
+                Text("1–180").font(ToolCardStyle.caption).foregroundStyle(.red)
+            }
+            TextField("1–180", text: Binding(get: { minutesText }, set: { input in
+                minutesText = input
+                if let value = Int(input) { metrics.setFocusDuration(minutes: value) }
+            }))
+            .frame(width: 45).multilineTextAlignment(.trailing)
+            .accessibilityLabel(language("专注时长（分钟）", "Focus duration in minutes"))
+            .accessibilityIdentifier("DualDock.Focus.Minutes")
+            Text(language("分钟", "min")).foregroundStyle(.secondary)
+            Stepper(language("调整分钟数", "Adjust minutes"), value: Binding(
+                get: { Int(metrics.focusDuration / 60) }, set: setMinutes
+            ), in: LocalToolMetrics.focusMinuteRange)
+            .labelsHidden().accessibilityIdentifier("DualDock.Focus.Stepper")
+        }
+        .help(language("1–180 分钟", "1–180 minutes"))
+        .disabled(!metrics.canSetFocusDuration)
+    }
+
+    private func setMinutes(_ minutes: Int) {
+        minutesText = String(minutes)
+        metrics.setFocusDuration(minutes: minutes)
     }
 }

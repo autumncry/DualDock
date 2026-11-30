@@ -25,13 +25,17 @@ final class LocalToolMetrics: ObservableObject {
     var diskTotalBytes: Int64? { readings.diskTotalBytes }
     enum FocusPhase { case ready, running, paused, completed }
     static let focusMinuteRange = 1...180
+    private static let maxFocusSeconds = TimeInterval(focusMinuteRange.upperBound * 60)
 
     @Published private var timer: SavedTimer
     var focusDuration: TimeInterval { timer.duration }
-    var focusRemaining: TimeInterval { timer.remaining }
+    var focusRemaining: TimeInterval {
+        guard let end = timer.end else { return timer.remaining }
+        return min(Self.maxFocusSeconds, max(0, end.timeIntervalSince(now())))
+    }
     var focusEndsAt: Date? { timer.end }
     var focusPhase: FocusPhase {
-        if timer.end != nil { return .running }
+        if timer.end != nil { return focusRemaining > 0 ? .running : .completed }
         if timer.remaining == 0 { return .completed }
         return timer.paused == true ? .paused : .ready
     }
@@ -68,14 +72,16 @@ final class LocalToolMetrics: ObservableObject {
         self.now = now
         file = directory.appendingPathComponent("focus-timer.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(SavedTimer.self, from: $0) }
-        let duration = min(TimeInterval(Self.focusMinuteRange.upperBound * 60),
-                           max(60, saved?.duration ?? 1500))
+        let duration = min(Self.maxFocusSeconds, max(60, saved?.duration ?? 1500))
         if let end = saved?.end {
-            let seconds = end.timeIntervalSince(now())
-            timer = SavedTimer(duration: duration, remaining: max(0, min(seconds, duration)),
-                               end: seconds > 0 ? end : nil)
+            let date = now()
+            let deadline = min(end, date.addingTimeInterval(Self.maxFocusSeconds))
+            let seconds = max(0, deadline.timeIntervalSince(date))
+            timer = SavedTimer(duration: duration, remaining: seconds, end: seconds > 0 ? deadline : nil)
         } else {
-            let remaining = min(duration, max(0, saved?.remaining ?? duration))
+            // An extended, paused session can have more time left than the next session's preset.
+            let limit = saved?.paused == true ? Self.maxFocusSeconds : duration
+            let remaining = min(limit, max(0, saved?.remaining ?? duration))
             timer = SavedTimer(duration: duration, remaining: remaining, end: nil,
                                paused: saved?.paused ?? (remaining > 0 && remaining < duration))
         }
@@ -85,14 +91,39 @@ final class LocalToolMetrics: ObservableObject {
     func setFocusDuration(minutes: Int) {
         guard canSetFocusDuration, Self.focusMinuteRange.contains(minutes) else { return }
         let duration = TimeInterval(minutes * 60)
-        guard duration != focusDuration else { return }
+        guard duration != focusDuration || focusPhase == .completed else { return }
         timer = SavedTimer(duration: duration, remaining: duration, end: nil)
         persistTimer()
     }
 
+    func canAdjustFocus(byMinutes minutes: Int) -> Bool {
+        adjustedTimer(byMinutes: minutes) != nil
+    }
+
+    func adjustFocus(byMinutes minutes: Int) {
+        guard let next = adjustedTimer(byMinutes: minutes) else { return }
+        timer = next
+        persistTimer()
+        scheduleCompletion()
+    }
+
+    private func adjustedTimer(byMinutes minutes: Int) -> SavedTimer? {
+        let date = now()
+        let remaining = timer.end?.timeIntervalSince(date) ?? timer.remaining
+        let inSession = remaining > 0 && (timer.end != nil || timer.paused == true)
+        let current = inSession ? min(remaining, Self.maxFocusSeconds) : focusDuration
+        let minimum: TimeInterval = inSession ? 0 : 60
+        let target = min(Self.maxFocusSeconds, max(minimum, current + TimeInterval(minutes) * 60))
+        guard ceil(target) != ceil(current) else { return nil }
+        guard inSession else { return SavedTimer(duration: target, remaining: target, end: nil) }
+        let deadline = timer.end != nil && target > 0 ? date.addingTimeInterval(target) : nil
+        return SavedTimer(duration: focusDuration, remaining: target, end: deadline,
+                          paused: deadline == nil && target > 0)
+    }
+
     func toggleFocus() {
-        if let end = timer.end {
-            let remaining = max(0, min(focusDuration, end.timeIntervalSince(now())))
+        if focusPhase == .running {
+            let remaining = focusRemaining
             timer = SavedTimer(duration: focusDuration, remaining: remaining, end: nil, paused: remaining > 0)
         } else {
             let remaining = focusRemaining > 0 ? focusRemaining : focusDuration

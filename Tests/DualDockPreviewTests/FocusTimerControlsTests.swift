@@ -55,12 +55,12 @@ final class FocusTimerControlsTests: XCTestCase {
         XCTAssertEqual(model.focusRemaining, 971)
     }
 
-    private func until(_ condition: () -> Bool) async throws {
+    private func until(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
         for _ in 0..<120 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTFail("The native timer controls did not reach their expected state")
+        XCTFail("The native timer controls did not reach their expected state", file: file, line: line)
     }
 
     private func click(_ panel: NSWindow, x: CGFloat, y: CGFloat) throws {
@@ -79,7 +79,8 @@ final class FocusTimerControlsTests: XCTestCase {
     func testRealCardOpensWithoutStartingAndPanelEditsStartsPausesResumesAndEnds() async throws {
         _ = NSApplication.shared
         let dir = try directory()
-        let timer = LocalToolMetrics(directory: dir)
+        let clock = Date()
+        let timer = LocalToolMetrics(directory: dir, now: { clock })
         defer { timer.stop() }
         let rect = CGRect(x: (NSScreen.screens.map(\.frame.minX).min() ?? 0) - 3000,
                           y: 100, width: 142, height: 48)
@@ -107,6 +108,20 @@ final class FocusTimerControlsTests: XCTestCase {
         let surface = try XCTUnwrap(opened.contentView)
         let input = try XCTUnwrap(editableField(surface))
         let center = input.convert(CGPoint(x: input.bounds.midX, y: input.bounds.midY), to: nil)
+        let presetY = center.y + 36
+        let adjustY = opened.frame.height - 64
+        let presets = [5, 10, 20, 25, 45]
+        for (index, minutes) in presets.enumerated() {
+            let x = 16 + (CGFloat(index) + 0.5) * (surface.bounds.width - 32) / CGFloat(presets.count)
+            try click(opened, x: x, y: presetY)
+            try await until { timer.focusDuration == TimeInterval(minutes * 60) }
+            XCTAssertEqual(timer.focusPhase, .ready, "Picking a preset must not start a session")
+        }
+        try click(opened, x: opened.frame.width - 40, y: adjustY)
+        try await until { timer.focusDuration == 50 * 60 }
+        try click(opened, x: opened.frame.width - 94, y: adjustY)
+        try await until { timer.focusDuration == 45 * 60 }
+
         try click(opened, x: center.x, y: center.y)
         let editor = try XCTUnwrap(opened.firstResponder as? NSTextView)
         editor.selectAll(nil)
@@ -134,8 +149,14 @@ final class FocusTimerControlsTests: XCTestCase {
         try await until { detail()?.isVisible == true }
         let again = try XCTUnwrap(detail())
         XCTAssertEqual(timer.focusPhase, .running, "Reopening a running timer must not pause it")
+        try click(again, x: again.frame.width - 40, y: adjustY)
+        try await until { timer.focusEndsAt == clock.addingTimeInterval(42 * 60) }
+        XCTAssertEqual(timer.focusDuration, 37 * 60, "Extending a live session must preserve the next duration")
         try click(again, x: 39, y: 25)
         try await until { timer.focusPhase == .paused }
+        try click(again, x: again.frame.width - 94, y: adjustY)
+        try await until { timer.focusRemaining == 37 * 60 }
+        XCTAssertEqual(timer.focusPhase, .paused)
         try click(again, x: 39, y: 25)
         try await until { timer.focusPhase == .running }
         try click(again, x: 91, y: 25)
