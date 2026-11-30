@@ -10,6 +10,7 @@ struct DockToolsLayoutCanvas: View {
     let isEditing: Bool
     let onDropCatalog: (ToolLibraryItem, UUID?) -> Void
     let onEditDestination: (ShelfLayout.Card) -> Void
+    var pageTransition: DockPageTransition = .slide
 
     @State private var selected: UUID?
     @State private var shownMembers: [UUID: UUID] = [:]
@@ -61,6 +62,7 @@ struct DockToolsLayoutCanvas: View {
                     .padding(.horizontal, 8)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .modifier(ToolsPageTransitionPreview(style: pageTransition, height: proxy.size.height))
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(overShelf ? Color.accentColor : Color.secondary.opacity(0.24), lineWidth: overShelf ? 2 : 0.5)

@@ -6,6 +6,7 @@ import DualDockCore
 struct DockToolsSettingsView: View {
     @Environment(\.dualDockLanguage) private var localize
     @ObservedObject var store: DockToolsStore
+    var pageTransition: DockPageTransition = .slide
     @State private var sheet: Editor?
     @State private var draft: DockToolsStore.Draft?
     @State private var query = ""
@@ -81,7 +82,8 @@ struct DockToolsSettingsView: View {
                 }
             }
             DockToolsLayoutCanvas(store: store, layout: layout, isEditing: draft != nil,
-                                  onDropCatalog: add, onEditDestination: editDestination)
+                                  onDropCatalog: add, onEditDestination: editDestination,
+                                  pageTransition: pageTransition)
             if let issue = store.saveIssue {
                 Text(issue.text).font(.system(size: 12)).foregroundStyle(.secondary)
             }

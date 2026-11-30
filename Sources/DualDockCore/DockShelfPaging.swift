@@ -36,6 +36,12 @@ public enum DockPageTransition: String, Codable, CaseIterable, Sendable {
         return fullDuration * sqrt(Double(min(1, max(0, remaining))))
     }
 
+    /// The compositor uses a cubic ease-out with control points (⅓, 1), (⅔, 1).
+    public static func settledPosition(from: CGFloat, to: CGFloat, fraction: TimeInterval) -> CGFloat {
+        let t = min(1, max(0, fraction))
+        return to + (from - to) * CGFloat(pow(1 - t, 3))
+    }
+
     public static func trackingDistance(thickness: CGFloat) -> CGFloat {
         max(96, min(220, 1.8 * thickness))
     }

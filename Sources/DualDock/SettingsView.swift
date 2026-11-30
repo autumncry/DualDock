@@ -230,7 +230,7 @@ struct SettingsView: View {
                 navigation.show(SettingsSection.appearance)
             }
         case .interaction, .magnification, .notifications: InteractionSettingsView(store: store, section: section)
-        case .tools: DockToolsSettingsView(store: tools)
+        case .tools: DockToolsSettingsView(store: tools, pageTransition: store.configuration.pageTransition)
         case .permissions: PermissionsSettingsView(store: store)
         case .help: DockHelpSettingsView()
         case .about: AboutView()

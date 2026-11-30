@@ -971,8 +971,8 @@ extension DockStripView {
     private var displayedPagePosition: CGFloat {
         let end = pagingProgress ?? page.position
         guard let settle = pageSettlement else { return end }
-        let t = min(1, max(0, (CACurrentMediaTime() - settle.startTime) / settle.duration))
-        return end + (settle.from - end) * CGFloat(pow(1 - t, 3))
+        return DockPageTransition.settledPosition(from: settle.from, to: end,
+            fraction: (CACurrentMediaTime() - settle.startTime) / settle.duration)
     }
 
     func setShelfPage(_ next: DockShelfPage, animated: Bool = true) {

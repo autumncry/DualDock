@@ -1,6 +1,6 @@
 # Using DualDock’s tools page
 
-With the pointer over a horizontal Dock, swipe up with two fingers for Tools and down for Apps. For a vertical Dock, swipe across it. The menu bar page command works with a mouse. Flipping pages keeps the active app window in place. Each display tracks its own page. Choose Slide, Slide and fade, Crossfade, or Instant in **Settings → Dock → Tools Page**. With macOS Reduce Motion enabled, pages switch immediately.
+With the pointer over a horizontal Dock, swipe up with two fingers for Tools and down for Apps. For a vertical Dock, swipe across it. The menu bar page command works with a mouse. Flipping pages keeps the active app window in place. Each display tracks its own page. Choose Slide, Slide and fade, Crossfade, or Instant in **Settings → Dock → Tools Page**. Choosing a different effect previews one round trip in the settings window. With macOS Reduce Motion enabled, pages switch immediately.
 
 Open **Settings → Dock → Tools Page → Edit**. Drag in widgets, move or remove them, change a card’s width (1–4 slots), or stack related cards. **Done** saves the arrangement for all displays. **Cancel** discards the draft.
 
