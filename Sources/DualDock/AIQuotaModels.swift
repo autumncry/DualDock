@@ -73,7 +73,7 @@ enum AIQuotaError: Error, Equatable {
             return L("未找到 Antigravity CLI（agy）。", "Antigravity CLI (agy) was not found.")
         case .antigravityOutdated:
             return L("请将 Antigravity CLI 更新到 1.1.11 或更高版本。", "Update Antigravity CLI to version 1.1.11 or later.")
-        case .notInstalled: return L("未找到 Codex CLI。请先安装，或在详情中选择可执行文件。", "Install the Codex CLI or select its executable here.")
+        case .notInstalled: return L("未找到 Codex。请安装 Codex 桌面应用或官方命令行工具后刷新。", "Install the Codex desktop app or the official CLI, then refresh.")
         case .timeout: return L("客户端响应超时，请稍后刷新。", "The client timed out. Refresh to retry.")
         case .invalid: return L("未识别到额度记录。请使用包含限额的统计结果。", "No quota rows were found. Use a result that contains limits.")
         case .conflict: return L("状态行已改变。请先检查 Claude Code 设置。", "The status line changed. Check your Claude Code settings.")

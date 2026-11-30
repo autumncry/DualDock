@@ -183,6 +183,20 @@ struct SettingsView: View {
             .accessibilityAddTraits(.isHeader)
             if section == .appearance {
                 SettingsDisplayScope(store: store, selectedDisplayID: $selectedDisplayID)
+            } else if section == .tools {
+                Picker(language("翻页动画", "Page transition"), selection: Binding(
+                    get: { store.configuration.pageTransition },
+                    set: { style in store.update { $0.pageTransition = style } }
+                )) {
+                    Text(language("跟手滑动", "Slide")).tag(DockPageTransition.slide)
+                    Text(language("滑动并淡化", "Slide and fade")).tag(DockPageTransition.slideAndFade)
+                    Text(language("交叉淡化", "Crossfade")).tag(DockPageTransition.crossfade)
+                    Text(language("即时切换", "Instant")).tag(DockPageTransition.instant)
+                }
+                .pickerStyle(.menu).controlSize(.small).fixedSize()
+                .accessibilityIdentifier("DualDock.Tools.PageTransition")
+                .help(language("适用于所有屏幕。开启系统“减少动态效果”时会即时切换。",
+                               "Applies to all displays. Reduce Motion switches pages instantly."))
             }
         }
         .fixedSize(horizontal: false, vertical: true)

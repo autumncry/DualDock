@@ -98,6 +98,23 @@ final class FourQuotaShelfTests: XCTestCase {
         try await waitFor { store.keepsShelfOpen(on: display) }
     }
 
+    func testFirstCodexCardClickConnectsWithoutExecutableSelection() async throws {
+        let readers = Readers()
+        let store = try fixture(readers: readers)
+        defer { store.stop() }
+        let cards: [ShelfLayout.Kind] = [.codexQuota, .geminiQuota, .claudeQuota, .cursorQuota]
+        store.edit { $0.slots = cards.map { .init(span: 3, cards: [.init(kind: $0)]) } }
+        store.setShelfVisible(true, on: "test")
+        XCTAssertFalse(store.quota.isConnected(.codex))
+        let initial = await readers.calls
+        XCTAssertNil(initial["codex"])
+        try await clickShelf(store, card: 0, display: "test")
+        try await waitFor { store.quota.selected(.codex) != nil && !store.quota.isRefreshing(.codex) }
+        let after = await readers.calls
+        XCTAssertEqual(after["codex"], 1)
+        XCTAssertTrue(store.quota.isConnected(.codex))
+    }
+
     func testFourRealCardRoutesAndSharedReadsAcrossDisplays() async throws {
         let readers = Readers(), providers: [AIQuotaProvider] = [.codex, .gemini, .claude, .cursor]
         let store = try fixture(readers: readers, connectedCodex: true)

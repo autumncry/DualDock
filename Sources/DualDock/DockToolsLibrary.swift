@@ -65,7 +65,7 @@ enum ToolLibraryItem: Hashable, Identifiable {
         case .widget(.systemStatus): return l("CPU、内存和交换空间", "CPU, memory and swap")
         case .widget(.battery): return l("查看本机电池电量", "Mac battery charge")
         case .widget(.storage): return l("查看磁盘可用空间", "Available disk space")
-        case .widget(.focusTimer): return l("开始或暂停专注倒计时", "Start or pause a focus timer")
+        case .widget(.focusTimer): return l("设置时长，开始或管理专注计时", "Set a duration and manage a focus session")
         case .widget(.codexQuota): return l("查看套餐窗口余量与重置时间", "Plan limits and reset times")
         case .widget(.claudeQuota): return l("查看短周期与每周余量", "Session and weekly limits")
         case .widget(.cursorQuota): return l("按套餐查询余量和重置时间", "Check allowance and reset time for your plan")

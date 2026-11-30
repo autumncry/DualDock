@@ -40,20 +40,14 @@ struct AIQuotaPreviewView: View {
         if let w = service.selected(provider) {
             return service.isExpired(w) ? language("等待更新","Awaiting update") : w.amount
         }
-        if provider != .codex {
-            if provider == .cursor && service.cursorSource == nil { return language("选择套餐", "Choose plan") }
-            if service.isRefreshing(provider) { return language("查询中", "Loading") }
-            if service.issues[provider] == .signIn { return language("待登录", "Sign in") }
-            return service.issues[provider] == nil ? language("点击刷新", "Click to refresh")
-                                                  : language("暂不可用", "Unavailable")
-        }
-        if service.issues[provider] != nil { return language("暂不可用","Unavailable") }
-        if service.codexBusy && provider == .codex { return language("查询中","Loading") }
-        if service.isConnected(provider) { return language("等待数据","Awaiting data") }
-        return language("待连接","Connect")
+        if provider == .cursor && service.cursorSource == nil { return language("选择套餐", "Choose plan") }
+        if service.isRefreshing(provider) { return language("查询中", "Loading") }
+        if service.issues[provider] == .signIn { return language("待登录", "Sign in") }
+        return service.issues[provider] == nil ? language("点击刷新", "Click to refresh")
+                                               : language("暂不可用", "Unavailable")
     }
     private var caption: String {
-        if provider != .codex && service.isRefreshing(provider) { return language("正在刷新", "Refreshing…") }
+        if service.isRefreshing(provider) { return language("正在刷新", "Refreshing…") }
         if let win = service.selected(provider) {
             if service.isExpired(win) { return win.title(in: language) }
             if service.isStale(provider) { return language("上次读数","Last reading") }
@@ -102,7 +96,7 @@ struct AIQuotaCardView: View {
     @State private var detailID = UUID()
     var body: some View {
         Button {
-            if provider != .codex || service.isConnected(.codex) { service.refresh(provider) }
+            service.refresh(provider)
             open = true
         } label: {
             AIQuotaPreviewView(provider:provider,service:service,span:span,horizontal:horizontal)
@@ -133,7 +127,7 @@ struct AIQuotaDetail: View {
     var body: some View {
         ToolCardPanel(width: 313) {
             ToolCardHeading(provider.quotaTitle(in: language), symbol: provider.symbol, tint: provider.tint) {
-                if provider != .codex && (provider != .cursor || service.cursorSource != nil) {
+                if provider != .cursor || service.cursorSource != nil {
                     if service.isRefreshing(provider) {
                         ProgressView().controlSize(.small)
                             .accessibilityLabel(language("正在查询额度", "Checking quota"))
@@ -191,21 +185,14 @@ struct AIQuotaDetail: View {
                 Text((provider == .claude ? language("读取于 ", "Read at ") : language("更新于 ", "Updated ")) + formattedDate(reading.updated))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let issue = service.issues[provider], provider == .codex || provider == .claude {
+            if let issue = service.issues[provider], provider == .claude || (provider == .codex && issue != .signIn) {
                 Text(issue.text).font(.callout).foregroundStyle(.secondary)
             }
             switch provider {
             case .codex:
-                Text(L("来源：本机 Codex CLI 的 ChatGPT 账号限额。", "Source: ChatGPT limits from your local Codex CLI."))
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button(service.isConnected(.codex) ? L("刷新","Refresh") : L("连接 Codex CLI","Connect Codex CLI")) {
-                        if service.isConnected(.codex) { service.refreshCodex() } else { service.connectCodex() }
-                    }.disabled(service.codexBusy)
-                    Button(L("选择 CLI…","Select CLI…")) {
-                        let panel = NSOpenPanel();panel.canChooseDirectories=false;panel.canChooseFiles=true
-                        if panel.runModal() == .OK, let url=panel.url { service.connectCodex(executable:url.path) }
-                    }
+                if service.issues[.codex] == .signIn {
+                    Text(language("请在 Codex 中登录 ChatGPT 账号，再点刷新。", "Sign in to your ChatGPT account in Codex, then refresh."))
+                        .font(ToolCardStyle.caption).foregroundStyle(.secondary)
                 }
             case .claude:
                 Text(service.claudeFromStatusLine ? L("上次状态行读数", "Last status-line reading")

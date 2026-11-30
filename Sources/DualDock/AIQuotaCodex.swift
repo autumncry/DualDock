@@ -1,19 +1,37 @@
+import AppKit
 import Foundation
 import Darwin
 
 /// Only drives the documented app-server account APIs. No prompt/thread is created.
 enum AIQuotaCodex {
-    static func executable(override: String?) -> URL? {
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
-        let known = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", home + "/.local/bin/codex",
-                     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-                     "/Applications/ChatGPT.app/Contents/Resources/codex", "/Applications/Codex.app/Contents/Resources/codex"]
-        let paths = override.map { [$0] } ?? known
-        return paths.map { URL(fileURLWithPath:$0) }.first { url in
+    /// Prefer the user's Desktop installation, including one moved out of /Applications.
+    @MainActor static func executable(legacyPath: String? = nil) -> URL? {
+        let identifiers = ["com.openai.codex", "com.openai.chat"]
+        let running = identifiers.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        let registered = identifiers.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let roots = [home.appendingPathComponent("Applications"), URL(fileURLWithPath: "/Applications")]
+        let conventional = roots.flatMap { root in ["Codex.app", "ChatGPT.app"].map { root.appendingPathComponent($0) } }
+        let searchPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let directories = [home.appendingPathComponent(".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin"]
+            + searchPath.split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+        return locate(in: running.compactMap(\.bundleURL) + registered + conventional,
+                      directories: directories, legacyPath: legacyPath)
+    }
+
+    static func locate(in appBundles: [URL], directories: [String], legacyPath: String?) -> URL? {
+        let bundledPaths = ["Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                            "Contents/Resources/codex-cli/bin/codex", "Contents/Resources/codex"]
+        let bundled = appBundles.flatMap { app in bundledPaths.map { app.appendingPathComponent($0) } }
+        let standalone = directories.map { URL(fileURLWithPath: $0).appendingPathComponent("codex") }
+        let legacy = legacyPath.map { [URL(fileURLWithPath: $0)] } ?? []
+        var visited = Set<URL>()
+        return (bundled + standalone + legacy).first { url in
+            guard visited.insert(url.standardizedFileURL).inserted else { return false }
             let name = url.lastPathComponent
-            return (name == "codex" || name == "codex-cli" || name.hasPrefix("codex-aarch64-") || name.hasPrefix("codex-x86_64-"))
-                && fm.isExecutableFile(atPath:url.path) && (try? url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) != true
+            guard name == "codex" || name == "codex-cli" || name.hasPrefix("codex-aarch64-") || name.hasPrefix("codex-x86_64-") else { return false }
+            return FileManager.default.isExecutableFile(atPath: url.path) &&
+                (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         }
     }
 

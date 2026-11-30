@@ -49,6 +49,18 @@ struct AboutView: View {
                     Text(localize("MIT 开源协议", "MIT License"))
                 }
                 Divider()
+                detailRow(localize("天气数据", "Weather data")) {
+                    HStack(spacing: 6) {
+                        Link(ToolWeatherReading.Source.metNorway.name, destination: ToolWeatherReading.Source.metNorway.url)
+                        Text("·").foregroundStyle(.secondary)
+                        Link(ToolWeatherReading.Source.openMeteo.name, destination: ToolWeatherReading.Source.openMeteo.url)
+                        Text("·").foregroundStyle(.secondary)
+                        Link("CC BY 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
+                    }
+                    Text(localize("气温取整显示，预报代码转换为天气图标。", "Temperatures are rounded and forecast codes are displayed as symbols."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Divider()
                 detailRow(localize("作者与版权", "Author and copyright")) {
                     Text("Copyright © 2026 Ronny Cao")
                         .textSelection(.enabled)

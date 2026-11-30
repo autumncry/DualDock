@@ -15,7 +15,7 @@ final class AIQuotaService: ObservableObject {
 
         static var system: Self {
             Self(codex: { path in
-                guard let bin = AIQuotaCodex.executable(override:path) else { throw AIQuotaError.notInstalled }
+                guard let bin = await AIQuotaCodex.executable(legacyPath: path) else { throw AIQuotaError.notInstalled }
                 return try await AIQuotaCodex.read(binary:bin)
             }, claudeSettings:AIQuotaClaudeBridge.settingsFile, executable:Bundle.main.executableURL,
                captureDirectory:AIQuotaClaudeBridge.runtimeDirectory, antigravity: { try await AIQuotaAntigravity.read() },
@@ -121,8 +121,8 @@ final class AIQuotaService: ObservableObject {
     }
     private func cancelCodex() { generation &+= 1; task?.cancel();task = nil;codexBusy = false }
 
-    func connectCodex(executable:String? = nil) {
-        var next = settings;next.codexEnabled = true;next.codexPath = executable ?? settings.codexPath
+    func connectCodex() {
+        var next = settings;next.codexEnabled = true
         guard persist(next,for:.codex) else { return }
         cancelCodex(); snapshots.removeValue(forKey:.codex)
         sync()
@@ -195,7 +195,9 @@ final class AIQuotaService: ObservableObject {
         guard !isRefreshing(provider) else { return }
         let fetch: @Sendable () async throws -> AIQuotaSnapshot
         switch provider {
-        case .codex: refreshCodex(); return
+        case .codex:
+            if settings.codexEnabled { refreshCodex() } else { connectCodex() }
+            return
         case .gemini: fetch = env.antigravity
         case .claude:
             fetch = env.claude

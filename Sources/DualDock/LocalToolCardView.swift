@@ -13,7 +13,7 @@ struct LocalToolCardView: View {
 
     var body: some View {
         Button {
-            if kind == .focusTimer { metrics.toggleFocus() } else { detailOpen = true }
+            detailOpen = true
         } label: {
             Group {
                 if kind == .focusTimer, visible, metrics.focusEndsAt != nil {
@@ -26,6 +26,7 @@ struct LocalToolCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("DualDock.Tool." + kind.rawValue)
         .accessibilityLabel(kind.name(in: language))
         .accessibilityValue(accessibleValue)
         .help(kind == .systemStatus ? language("查看 CPU、内存与交换空间", "View CPU, memory and swap usage") : kind.name(in: language))
@@ -46,7 +47,7 @@ struct LocalToolCardView: View {
         case .battery:
             return metrics.batteryState.description(in: language)
         case .storage:
-            return metrics.diskAvailableBytes.map { formatStorage($0, language) } ?? "—"
+            return availableStorage(metrics.diskAvailableBytes.map { formatStorage($0, language) } ?? "—", language)
         case .focusTimer:
             return countdown(metrics.focusEndsAt?.timeIntervalSinceNow ?? metrics.focusRemaining)
         case .systemStatus:
@@ -79,6 +80,21 @@ private func formatStorage(_ bytes: Int64, _ language: AppLanguage) -> String {
     ByteCountFormatStyle(style: .file, spellsOutZero: false)
         .locale(Locale(identifier: language.rawValue))
         .format(bytes)
+}
+
+private func availableStorage(_ amount: String, _ language: AppLanguage) -> String {
+    language("剩余 " + amount, amount + " free")
+}
+
+private extension LocalToolMetrics.FocusPhase {
+    func label(in language: AppLanguage) -> String {
+        switch self {
+        case .ready: return language("专注计时", "Focus timer")
+        case .running: return language("专注中", "Focusing")
+        case .paused: return language("已暂停", "Paused")
+        case .completed: return language("已完成", "Complete")
+        }
+    }
 }
 
 private func countdown(_ interval: TimeInterval) -> String {
@@ -117,7 +133,15 @@ struct LocalMetricFace: View {
     let horizontal: Bool
     var date: Date = .now
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if kind == .storage {
+            StorageShelfFace(free: metrics.diskAvailableBytes, span: span, horizontal: horizontal)
+        } else {
+            metricFace
+        }
+    }
+
+    private var metricFace: some View {
         ViewThatFits(in: .vertical) {
             if kind == .systemStatus { SystemStatusFace(metrics: metrics, span: span, horizontal: horizontal) }
             else { valueFace }
@@ -149,7 +173,6 @@ struct LocalMetricFace: View {
         switch kind {
         case .systemStatus: return metrics.cpuPercent.map { formatPercent($0 / 100, language) } ?? "—"
         case .battery: return metrics.batteryPercent.map { formatPercent($0 / 100, language) } ?? "—"
-        case .storage: return metrics.diskAvailableBytes.map { formatStorage($0, language) } ?? "—"
         case .focusTimer: return countdown(metrics.focusEndsAt?.timeIntervalSince(date) ?? metrics.focusRemaining)
         default: return ""
         }
@@ -160,8 +183,7 @@ struct LocalMetricFace: View {
         case .battery:
             if case .reading(let reading) = metrics.batteryState, let status = reading.status(in: language) { return status }
             return language("电池", "Battery")
-        case .storage: return language("可用空间", "Available")
-        case .focusTimer: return metrics.focusEndsAt != nil ? language("专注中", "Focusing") : language("专注计时", "Focus timer")
+        case .focusTimer: return metrics.focusPhase.label(in: language)
         default: return ""
         }
     }
@@ -351,6 +373,58 @@ struct BatteryStatusDetail: View {
     }
 }
 
+struct StorageShelfFace: View {
+    @Environment(\.dualDockLanguage) private var language
+    let free: Int64?
+    let span: Int
+    let horizontal: Bool
+
+    var body: some View {
+        let amount = free.map { formatStorage($0, language) } ?? "—"
+        let labelled = availableStorage(amount, language)
+        ViewThatFits {
+            if horizontal && span > 1 {
+                diskFace(labelled)
+                diskFace(availableStorage(compactAmount, language))
+            }
+            if !horizontal && span > 1 {
+                VStack(spacing: 2) {
+                    Image(systemName: "internaldrive").foregroundStyle(.teal)
+                    Text(language("剩余", "Free")).font(ToolCardStyle.faceCaption)
+                    Text(amount).font(ToolCardStyle.compactValue)
+                }.fixedSize()
+            }
+            VStack(spacing: 1) {
+                Text(language("剩余", "Free")).font(ToolCardStyle.faceCaption).foregroundStyle(.secondary)
+                Text(compactAmount).font(ToolCardStyle.compactValue)
+            }.fixedSize()
+            Text(availableStorage(compactAmount, language)).font(ToolCardStyle.compactValue).fixedSize()
+            Text(compactAmount).font(ToolCardStyle.compactValue).lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(labelled)
+        .help(labelled)
+    }
+
+    private func diskFace(_ value: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "internaldrive").font(.system(size: ToolCardStyle.symbolSize))
+                .foregroundStyle(.teal)
+            ToolFaceReading(reading: value, caption: language("磁盘空间", "Disk Space"),
+                            compact: false, horizontal: true)
+        }.fixedSize()
+    }
+
+    private var compactAmount: String {
+        guard let free else { return "—" }
+        let units: [(Int64, String)] = [(1_000_000_000_000, "TB"), (1_000_000_000, "GB"),
+                                         (1_000_000, "MB"), (1_000, "KB")]
+        guard let (scale, suffix) = units.first(where: { free >= $0.0 }) else { return "\(free) B" }
+        let value = (Double(free) / Double(scale)).formatted(.number.precision(.fractionLength(0)))
+        return value + " " + suffix
+    }
+}
+
 struct StorageStatusDetail: View {
     @Environment(\.dualDockLanguage) private var language
     let free: Int64?
@@ -359,10 +433,8 @@ struct StorageStatusDetail: View {
     var body: some View {
         ToolCardPanel {
             ToolCardHeading(language("磁盘空间", "Disk Space"), symbol: "internaldrive", tint: .teal)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(free.map { formatStorage($0, language) } ?? "—").font(ToolCardStyle.value)
-                Text(language("可用空间", "Available space")).font(ToolCardStyle.caption).foregroundStyle(.secondary)
-            }
+            Text(availableStorage(free.map { formatStorage($0, language) } ?? "—", language))
+                .font(ToolCardStyle.value).lineLimit(1).minimumScaleFactor(0.75)
             if let total, total > 0 {
                 if let free { ToolCardMeter(fraction: Double(free) / Double(total), tint: .teal) }
                 LabeledContent(language("总容量", "Total capacity"), value: formatStorage(total, language))
@@ -373,34 +445,89 @@ struct StorageStatusDetail: View {
     }
 }
 
-private struct FocusTimerDetail: View {
+struct FocusTimerDetail: View {
     @Environment(\.dualDockLanguage) private var language
     @ObservedObject var metrics: LocalToolMetrics
+    @State private var minutesText: String
+
+    init(metrics: LocalToolMetrics) {
+        self.metrics = metrics
+        _minutesText = State(initialValue: String(Int(metrics.focusDuration / 60)))
+    }
+
+    private var validMinutes: Int? {
+        guard let minutes = Int(minutesText), LocalToolMetrics.focusMinuteRange.contains(minutes) else { return nil }
+        return minutes
+    }
+
+    private var primaryActionTitle: String {
+        switch metrics.focusPhase {
+        case .ready: return language("开始", "Start")
+        case .running: return language("暂停", "Pause")
+        case .paused: return language("继续", "Resume")
+        case .completed: return language("重新开始", "Start again")
+        }
+    }
 
     var body: some View {
         ToolCardPanel {
             ToolCardHeading(language("专注计时", "Focus Timer"), symbol: "timer", tint: .accentColor)
-            if let end = metrics.focusEndsAt {
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    Text(countdown(end.timeIntervalSince(clock.date))).font(ToolCardStyle.value)
+            HStack(alignment: .firstTextBaseline) {
+                if let end = metrics.focusEndsAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        Text(countdown(end.timeIntervalSince(clock.date))).font(ToolCardStyle.value)
+                    }
+                } else {
+                    Text(countdown(metrics.focusRemaining)).font(ToolCardStyle.value)
                 }
-            } else {
-                Text(countdown(metrics.focusRemaining)).font(ToolCardStyle.value)
+                if metrics.focusPhase != .ready {
+                    Text(metrics.focusPhase.label(in: language)).font(ToolCardStyle.caption).foregroundStyle(.secondary)
+                }
             }
-            Picker(language("时长", "Duration"), selection: Binding(
-                get: { Int(metrics.focusDuration / 60) },
-                set: { metrics.setFocusDuration(minutes: $0) })) {
-                    ForEach([5, 15, 25, 45, 60], id: \.self) { n in Text(language("\(n) 分钟", "\(n) minutes")).tag(n) }
+
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(language("时长", "Duration"))
+                    Text(language("1–180 分钟", "1–180 minutes")).font(ToolCardStyle.caption)
+                        .foregroundStyle(validMinutes == nil ? Color.red : .secondary)
                 }
-                .disabled(metrics.focusEndsAt != nil)
-                .controlSize(.small)
+                Spacer()
+                TextField(language("分钟", "Minutes"), text: Binding(get: { minutesText }, set: { input in
+                    minutesText = input
+                    if let value = Int(input) { metrics.setFocusDuration(minutes: value) }
+                }))
+                .frame(width: 46)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(language("专注时长（分钟）", "Focus duration in minutes"))
+                .accessibilityIdentifier("DualDock.Focus.Minutes")
+                Stepper(language("调整分钟数", "Adjust minutes"), value: Binding(
+                    get: { Int(metrics.focusDuration / 60) }, set: { value in
+                        minutesText = String(value)
+                        metrics.setFocusDuration(minutes: value)
+                    }), in: LocalToolMetrics.focusMinuteRange)
+                    .labelsHidden().accessibilityIdentifier("DualDock.Focus.Stepper")
+            }
+            .disabled(!metrics.canSetFocusDuration)
+
             HStack {
-                Button(metrics.focusEndsAt == nil ? language("开始或继续", "Start or Resume") : language("暂停", "Pause")) {
-                    metrics.toggleFocus()
-                }
-                Button(language("重置", "Reset")) { metrics.resetFocus() }
+                Button(primaryActionTitle) { metrics.toggleFocus() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(metrics.canSetFocusDuration && validMinutes == nil)
+                    .accessibilityIdentifier("DualDock.Focus.Toggle")
+                Button(language("结束", "End")) { metrics.endFocus() }
+                    .disabled(metrics.focusPhase == .ready)
+                    .accessibilityIdentifier("DualDock.Focus.End")
             }
-            .controlSize(.small)
         }
+        .controlSize(.small)
+        .onChange(of: metrics.focusDuration) { _, duration in
+            let value = Int(duration / 60)
+            if validMinutes != value { minutesText = String(value) }
+        }
+        .onChange(of: metrics.canSetFocusDuration) { _, editable in
+            if !editable { minutesText = String(Int(metrics.focusDuration / 60)) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("DualDock.Focus.Detail")
     }
 }

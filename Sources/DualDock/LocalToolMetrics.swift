@@ -23,9 +23,19 @@ final class LocalToolMetrics: ObservableObject {
     var batteryPercent: Double? { readings.battery.reading?.percent }
     var diskAvailableBytes: Int64? { readings.diskAvailableBytes }
     var diskTotalBytes: Int64? { readings.diskTotalBytes }
-    @Published private(set) var focusDuration: TimeInterval
-    @Published private(set) var focusRemaining: TimeInterval
-    @Published private(set) var focusEndsAt: Date?
+    enum FocusPhase { case ready, running, paused, completed }
+    static let focusMinuteRange = 1...180
+
+    @Published private var timer: SavedTimer
+    var focusDuration: TimeInterval { timer.duration }
+    var focusRemaining: TimeInterval { timer.remaining }
+    var focusEndsAt: Date? { timer.end }
+    var focusPhase: FocusPhase {
+        if timer.end != nil { return .running }
+        if timer.remaining == 0 { return .completed }
+        return timer.paused == true ? .paused : .ready
+    }
+    var canSetFocusDuration: Bool { focusPhase == .ready || focusPhase == .completed }
 
     private struct Demand: OptionSet, Sendable {
         let rawValue: Int
@@ -37,6 +47,9 @@ final class LocalToolMetrics: ObservableObject {
         let duration: TimeInterval
         let remaining: TimeInterval
         let end: Date?
+        // Earlier versions inferred pause from a shorter remaining time. The flag
+        // also preserves a pause made immediately after the session started.
+        var paused: Bool? = nil
     }
 
     private let file: URL
@@ -55,48 +68,50 @@ final class LocalToolMetrics: ObservableObject {
         self.now = now
         file = directory.appendingPathComponent("focus-timer.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(SavedTimer.self, from: $0) }
-        let duration = min(180 * 60, max(60, saved?.duration ?? 1500))
-        focusDuration = duration
+        let duration = min(TimeInterval(Self.focusMinuteRange.upperBound * 60),
+                           max(60, saved?.duration ?? 1500))
         if let end = saved?.end {
             let seconds = end.timeIntervalSince(now())
-            focusEndsAt = seconds > 0 ? end : nil
-            focusRemaining = max(0, min(seconds, duration))
+            timer = SavedTimer(duration: duration, remaining: max(0, min(seconds, duration)),
+                               end: seconds > 0 ? end : nil)
         } else {
-            focusRemaining = min(duration, max(0, saved?.remaining ?? duration))
+            let remaining = min(duration, max(0, saved?.remaining ?? duration))
+            timer = SavedTimer(duration: duration, remaining: remaining, end: nil,
+                               paused: saved?.paused ?? (remaining > 0 && remaining < duration))
         }
         scheduleCompletion()
     }
 
     func setFocusDuration(minutes: Int) {
-        guard focusEndsAt == nil else { return }
-        focusDuration = TimeInterval(min(180, max(1, minutes)) * 60)
-        resetFocus()
+        guard canSetFocusDuration, Self.focusMinuteRange.contains(minutes) else { return }
+        let duration = TimeInterval(minutes * 60)
+        guard duration != focusDuration else { return }
+        timer = SavedTimer(duration: duration, remaining: duration, end: nil)
+        persistTimer()
     }
 
     func toggleFocus() {
-        if let end = focusEndsAt {
-            focusRemaining = max(0, min(focusDuration, end.timeIntervalSince(now())))
-            focusEndsAt = nil
+        if let end = timer.end {
+            let remaining = max(0, min(focusDuration, end.timeIntervalSince(now())))
+            timer = SavedTimer(duration: focusDuration, remaining: remaining, end: nil, paused: remaining > 0)
         } else {
-            if focusRemaining <= 0 { focusRemaining = focusDuration }
-            focusEndsAt = now().addingTimeInterval(focusRemaining)
+            let remaining = focusRemaining > 0 ? focusRemaining : focusDuration
+            timer = SavedTimer(duration: focusDuration, remaining: remaining, end: now().addingTimeInterval(remaining))
         }
         persistTimer()
         scheduleCompletion()
     }
 
-    func resetFocus() {
-        focusEndsAt = nil
-        focusRemaining = focusDuration
+    func endFocus() {
         completion?.cancel()
+        timer = SavedTimer(duration: focusDuration, remaining: focusDuration, end: nil)
         persistTimer()
     }
 
     private func persistTimer() {
-        let saved = SavedTimer(duration: focusDuration, remaining: focusRemaining, end: focusEndsAt)
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(saved).write(to: file, options: .atomic)
+            try JSONEncoder().encode(timer).write(to: file, options: .atomic)
         } catch {
             NSLog("DualDock: could not save focus timer (%@)", (error as NSError).domain)
         }
@@ -109,8 +124,7 @@ final class LocalToolMetrics: ObservableObject {
         completion = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, self.focusEndsAt == end else { return }
-            self.focusEndsAt = nil
-            self.focusRemaining = 0
+            self.timer = SavedTimer(duration: self.focusDuration, remaining: 0, end: nil)
             self.persistTimer()
         }
     }

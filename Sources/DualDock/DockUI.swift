@@ -171,6 +171,8 @@ final class DockStripView: NSView {
     private(set) var page: DockShelfPage = .apps
     private var gesture = DockShelfGesture()
     private var pagingProgress: CGFloat?
+    private weak var pageSettings: AppStore?
+    private var pageSettlement: (from: CGFloat, startTime: CFTimeInterval, duration: CFTimeInterval)?
     private var transitionID: UInt = 0
     private var scrubbing = false
     var canStartPaging: (() -> Bool)?
@@ -345,6 +347,7 @@ final class DockStripView: NSView {
         interactionDepth = 0
         waitingForMouseRelease = false
         isGroup = groupID != nil
+        pageSettings = store
         var resolved = supplied ?? store.presentation(for: nil, group: isGroup)
         resolved.maximumLength = min(resolved.maximumLength, max(1, maxWidth))
         artworkBounds = store.contentBounds(for: entries)
@@ -923,7 +926,8 @@ extension DockStripView {
             event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty &&
             !dragging && canStartPaging?() != false
         let result = gesture.update(phase: phase, along: along, across: across,
-                                    travel: presentation.style.barThickness, page: page, enabled: allowed)
+                                    travel: DockPageTransition.trackingDistance(thickness: presentation.style.barThickness),
+                                    page: page, enabled: allowed, displayedPosition: displayedPagePosition)
         switch result {
         case .pass: return false
         case .consume: return true
@@ -934,9 +938,7 @@ extension DockStripView {
                 resetMagnification()
                 scrubbing = true
             }
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                showPageProgress(fraction)
-            }
+            if pageTransition != .instant { showPageProgress(fraction, style: pageTransition) }
             return true
         case .settle(let next):
             scrubbing = false
@@ -945,13 +947,27 @@ extension DockStripView {
         }
     }
 
+    private var pageTransition: DockPageTransition {
+        (pageSettings?.configuration.pageTransition ?? .slide)
+            .effective(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    /// Sample the same cubic ease-out used by the compositor. A second gesture
+    /// or a menu reversal must start at what is on screen, even between frames.
+    private var displayedPagePosition: CGFloat {
+        let end = pagingProgress ?? page.position
+        guard let settle = pageSettlement else { return end }
+        let t = min(1, max(0, (CACurrentMediaTime() - settle.startTime) / settle.duration))
+        return end + (settle.from - end) * CGFloat(pow(1 - t, 3))
+    }
+
     func setShelfPage(_ next: DockShelfPage, animated: Bool = true) {
         guard let toolsSurface else { return }
         let old = page
-        let from = pagingProgress ?? old.position
-        let motion = animated && window?.isVisible == true &&
-            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion &&
-            abs(from - next.position) > 0.001
+        let from = displayedPagePosition
+        let end = next.position
+        let style = pageTransition
+        if scrubbing { gesture = DockShelfGesture(); scrubbing = false }
         if next != old {
             toolsSurface.dismissDetails()
             if pagingProgress == nil { onPageMotionBegan?(); resetMagnification() }
@@ -959,12 +975,15 @@ extension DockStripView {
             refreshPageAccessibility()
             onPageChanged?(next)
         }
-        guard motion else { finishPageTransition(); return }
+        let duration = style.duration(remaining: abs(end - from))
+        guard animated, window?.isVisible == true, duration > 0.016 else {
+            finishPageTransition()
+            return
+        }
 
-        showPageProgress(from)
+        showPageProgress(from, style: style)
         let generation = transitionID
-        let duration = 0.11 + 0.11 * Double(abs(from - next.position))
-        let end = next.position
+        let startTime = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
@@ -975,15 +994,34 @@ extension DockStripView {
         }
         for (view, source) in [(scrolling as NSView, CGFloat(0)), (toolsSurface.view, CGFloat(1))] {
             guard let layer = view.layer else { continue }
-            let animation = CABasicAnimation(keyPath: "transform")
-            animation.fromValue = NSValue(caTransform3D: shelfTransform(from - source))
-            layer.transform = shelfTransform(end - source)
-            animation.toValue = NSValue(caTransform3D: layer.transform)
-            animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            layer.add(animation, forKey: "dualdock.page")
+            let target = style.visual(displacement: end - source)
+            let nextTransform = shelfTransform(target.offset)
+            var animations: [CAAnimation] = []
+            if !CATransform3DEqualToTransform(layer.transform, nextTransform) {
+                let move = CABasicAnimation(keyPath: "transform")
+                move.fromValue = NSValue(caTransform3D: layer.transform)
+                move.toValue = NSValue(caTransform3D: nextTransform)
+                move.duration = duration
+                animations.append(move)
+            }
+            if layer.opacity != target.opacity {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = layer.opacity
+                fade.toValue = target.opacity
+                fade.duration = duration
+                animations.append(fade)
+            }
+            layer.transform = nextTransform
+            layer.opacity = target.opacity
+            let group = CAAnimationGroup()
+            group.animations = animations
+            group.duration = duration
+            group.beginTime = layer.convertTime(startTime, from: nil)
+            group.timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
+            layer.add(group, forKey: "dualdock.page")
         }
         pagingProgress = end
+        pageSettlement = (from, startTime, duration)
         CATransaction.commit()
     }
 
@@ -1001,7 +1039,7 @@ extension DockStripView {
         return CATransform3DMakeTranslation(-displacement * backdropFrame.width, 0, 0)
     }
 
-    private func showPageProgress(_ position: CGFloat) {
+    private func showPageProgress(_ position: CGFloat, style: DockPageTransition) {
         guard let toolsSurface else { return }
         transitionID &+= 1
         CATransaction.begin()
@@ -1015,10 +1053,13 @@ extension DockStripView {
             pageCanvas.layer?.mask = clip
         }
         for (view, source) in [(scrolling as NSView, CGFloat(0)), (toolsSurface.view, CGFloat(1))] {
-            view.layer?.removeAnimation(forKey: "dualdock.page")
+            if pageSettlement != nil { view.layer?.removeAnimation(forKey: "dualdock.page") }
+            let visual = style.visual(displacement: position - source)
             view.isHidden = false
-            view.layer?.transform = shelfTransform(position - source)
+            view.layer?.transform = shelfTransform(visual.offset)
+            view.layer?.opacity = visual.opacity
         }
+        pageSettlement = nil
         CATransaction.commit()
         pagingProgress = position
     }
@@ -1026,12 +1067,14 @@ extension DockStripView {
     private func finishPageTransition() {
         transitionID &+= 1
         pagingProgress = nil
+        pageSettlement = nil
         scrubbing = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for view in [scrolling as NSView, toolsSurface?.view].compactMap({ $0 }) {
             view.layer?.removeAnimation(forKey: "dualdock.page")
             view.layer?.transform = CATransform3DIdentity
+            view.layer?.opacity = 1
         }
         if page == .tools { prepareToolSurface() }
         scrolling.isHidden = page == .tools

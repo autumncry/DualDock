@@ -11,6 +11,31 @@ final class AIQuotaTests: XCTestCase {
         return url
     }
 
+    func testCodexDiscoveryPrefersDesktopThenStandaloneWithLegacyFallback() throws {
+        let root = try scratch()
+        let app = root.appendingPathComponent("Renamed.app")
+        let embedded = app.appendingPathComponent("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        let standalone = root.appendingPathComponent("bin/codex")
+        let old = root.appendingPathComponent("previous/codex-cli")
+        func makeExecutable(_ url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        func discover() -> URL? {
+            AIQuotaCodex.locate(in: [app], directories: [standalone.deletingLastPathComponent().path], legacyPath: old.path)
+        }
+        XCTAssertNil(discover())
+        try makeExecutable(old)
+        XCTAssertEqual(discover(), old)
+        try makeExecutable(standalone)
+        XCTAssertEqual(discover(), standalone)
+        try makeExecutable(embedded)
+        XCTAssertEqual(discover(), embedded)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: embedded.path)
+        XCTAssertEqual(discover(), standalone)
+    }
+
     func testCodexReportsRealWindowsWithoutDefaultsOrDuplicateLegacyBucket() throws {
         let input = Data(#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":20}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":28,"windowDurationMins":300,"resetsAt":1800003600},"secondary":{"usedPercent":100,"windowDurationMins":10080}},"review":{"limitName":"Review","primary":{"usedPercent":0,"windowDurationMins":15}},"empty":{"primary":{}}}}"#.utf8)
         let r = try AIQuotaParser.codex(input,now:now)

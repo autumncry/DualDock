@@ -18,12 +18,17 @@ struct ToolWeatherReading: Codable, Equatable, Sendable {
     var expiresAt: Date?
     var source: Source?
 
-    enum Source: String, Codable, Sendable { case openMeteo, metNorway }
+    enum Source: String, Codable, Sendable {
+        case openMeteo, metNorway
 
-    var attributionName: String { source == .metNorway ? "MET Norway" : "Open-Meteo" }
-    var attributionURL: URL {
-        source == .metNorway ? URL(string: "https://www.met.no/en")! : URL(string: "https://open-meteo.com/")!
+        var name: String { self == .metNorway ? "MET Norway" : "Open-Meteo" }
+        var url: URL {
+            self == .metNorway ? URL(string: "https://www.met.no/en")! : URL(string: "https://open-meteo.com/")!
+        }
     }
+
+    var attributionName: String { (source ?? .openMeteo).name }
+    var attributionURL: URL { (source ?? .openMeteo).url }
     var validUntil: Date { expiresAt ?? fetchedAt.addingTimeInterval(20 * 60) }
 }
 

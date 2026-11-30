@@ -142,7 +142,16 @@ struct WeatherToolDetail: View {
 
     var body: some View {
         ToolCardPanel {
-            ToolCardHeading(language("天气", "Weather"), symbol: "cloud.sun", tint: .cyan)
+            ToolCardHeading(language("天气", "Weather"), symbol: "cloud.sun", tint: .cyan) {
+                if case .conditions(let reading, _) = data.weather {
+                    Link(destination: reading.attributionURL) {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel(language("天气数据来源：", "Weather data from ") + reading.attributionName)
+                    .help(reading.attributionName)
+                }
+            }
             if case .conditions(let reading, let stale) = data.weather {
                 let condition = reading.condition(in: language)
                 HStack(spacing: 12) {
@@ -161,11 +170,6 @@ struct WeatherToolDetail: View {
                     }
                     Text((stale ? language("上次更新 ", "Last updated ") : language("更新于 ", "Updated ")) +
                          reading.fetchedAt.formatted(date: .abbreviated, time: .shortened))
-                    HStack(spacing: 5) {
-                        Link(reading.attributionName, destination: reading.attributionURL)
-                        Text("·")
-                        Link("CC BY 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
-                    }
                 }.font(ToolCardStyle.caption).foregroundStyle(.secondary)
             } else {
                 if let cityName { Text(cityName).font(ToolCardStyle.title) }

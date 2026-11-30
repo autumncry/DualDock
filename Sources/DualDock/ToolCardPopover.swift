@@ -44,6 +44,10 @@ final class DockToolDetailPanel: NSPanel {
 }
 
 private final class ToolCardAnchorView: NSView {
+    // SwiftUI's non-clipping hosting views may report the whole scroll viewport
+    // as visibleRect in each card's coordinates, including space outside its bounds.
+    var visibleCardBounds: NSRect { bounds.intersection(visibleRect) }
+
     var geometryChanged: (() -> Void)?
     var invalidated: (() -> Void)?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -98,7 +102,7 @@ private struct ToolCardAnchor<Detail: View>: NSViewRepresentable {
 
 @MainActor
 private final class ToolCardPresenter {
-    private weak var anchor: NSView?
+    private weak var anchor: ToolCardAnchorView?
     private var edge = DockEdge.bottom
     private var binding: Binding<Bool>?
     private var content: (() -> AnyView)?
@@ -114,7 +118,7 @@ private final class ToolCardPresenter {
     private var notifications: [(NotificationCenter, NSObjectProtocol)] = []
     private var menuDepth = 0
 
-    func update(anchor: NSView, edge: DockEdge, presented: Binding<Bool>, content: @escaping () -> AnyView) {
+    func update(anchor: ToolCardAnchorView, edge: DockEdge, presented: Binding<Bool>, content: @escaping () -> AnyView) {
         self.anchor = anchor
         self.edge = edge
         self.binding = presented
@@ -205,7 +209,7 @@ private final class ToolCardPresenter {
         guard let anchor, let parent = owner, parent === anchor.window,
               !anchor.isHiddenOrHasHiddenAncestor, let panel, let host, let scroll,
               naturalSize.width > 0, naturalSize.height > 0 else { return false }
-        let local = anchor.visibleRect
+        let local = anchor.visibleCardBounds
         guard !local.isEmpty else { return false }
         let card = parent.convertToScreen(anchor.convert(local, to: nil))
         var dock = card
@@ -286,7 +290,7 @@ private final class ToolCardPresenter {
                 }
                 let source = self.anchor
                 let sameCard = event.type == .leftMouseDown && event.window === parent &&
-                    source.map { $0.visibleRect.contains($0.convert(event.locationInWindow, from: nil)) } == true
+                    source.map { $0.visibleCardBounds.contains($0.convert(event.locationInWindow, from: nil)) } == true
                 self.close(updateBinding: true)
                 if sameCard { return nil }
             }
