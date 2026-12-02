@@ -54,6 +54,17 @@ final class PreviewWindowPolicyTests: XCTestCase {
         XCTAssertEqual(PreviewWindowPolicy.companionOverlayIDs(in: [main, overlay]), [12])
     }
 
+    func testOverlayEvidenceIsBoundToTheWindowItMatches() {
+        let main = window(11, subrole: "AXStandardWindow", main: true, controls: true)
+        let overlay = window(12)
+        let elsewhere = window(13, frame: CGRect(x: 90, y: 40, width: 900, height: 700),
+                               subrole: "AXStandardWindow", controls: true)
+        XCTAssertEqual(PreviewWindowPolicy.companionOverlayIDsByTarget(in: [overlay, elsewhere, main]), [11: [12]])
+        for uncertain in [window(12, subrole: "AXDialog"), window(12, modal: true), window(12, controls: nil)] {
+            XCTAssertTrue(PreviewWindowPolicy.companionOverlayIDsByTarget(in: [main, uncertain]).isEmpty)
+        }
+    }
+
     func testKeepsDistinctStandardWindowsEvenAtIdenticalFrames() {
         let first = window(11, subrole: "AXStandardWindow", main: true, controls: true)
         let second = window(12, subrole: "AXStandardWindow", controls: false)

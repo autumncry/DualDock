@@ -333,7 +333,7 @@ final class WindowService {
         return identified.map { element, id in
             AXTarget(element: element, candidate: .init(windowID: id,
                 title: needsFallback ? axValue(element, kAXTitleAttribute as CFString) as? String : nil,
-                frame: needsFallback ? axFrame(element) : nil))
+                frame: needsFallback ? WindowCompanionInspector.frame(element) : nil))
         }
     }
 
@@ -430,55 +430,9 @@ final class WindowService {
                 result.knownWindowIDs[pid] = Set(identified.map { $0.0 })
             }
 
-            // ScreenCaptureKit also exposes app-owned overlays (for example a
-            // watermark layer). They may have valid pixels and a different ID
-            // even though they are not an independently usable window.
-            let typed = identified.map { id, element in
-                AXUIElementSetMessagingTimeout(element, 0.12)
-                return (id, element, axValue(element, kAXSubroleAttribute as CFString) as? String)
-            }
-            guard typed.contains(where: { $0.2 == kAXUnknownSubrole }),
-                  typed.contains(where: { $0.2 == kAXStandardWindowSubrole }) else { continue }
-            var metadata = typed.compactMap { id, element, subrole -> PreviewWindowPolicy.AccessibilityWindow? in
-                guard subrole == kAXUnknownSubrole || subrole == kAXStandardWindowSubrole else { return nil }
-                return .init(windowID: id, frame: axFrame(element),
-                             role: axValue(element, kAXRoleAttribute as CFString) as? String, subrole: subrole,
-                             isMain: nil, isFocused: nil, isModal: nil, isMinimized: nil, hasWindowControls: nil)
-            }
-            let candidates = PreviewWindowPolicy.possibleCompanionOverlayIDs(in: metadata)
-            for index in metadata.indices where candidates.contains(metadata[index].windowID) {
-                let record = metadata[index]
-                guard let element = identified.first(where: { $0.0 == record.windowID })?.1,
-                      axValue(element, kAXMainAttribute as CFString) as? Bool == false,
-                      axValue(element, kAXFocusedAttribute as CFString) as? Bool == false,
-                      axValue(element, kAXModalAttribute as CFString) as? Bool == false,
-                      axValue(element, kAXMinimizedAttribute as CFString) as? Bool == false,
-                      hasWindowControls(element) == false else { continue }
-                metadata[index] = .init(windowID: record.windowID, frame: record.frame,
-                                        role: record.role, subrole: record.subrole,
-                                        isMain: false, isFocused: false, isModal: false,
-                                        isMinimized: false, hasWindowControls: false)
-            }
-            result.companionOverlayIDs[pid] = PreviewWindowPolicy.companionOverlayIDs(in: metadata)
+            result.companionOverlayIDs[pid] = Set(WindowCompanionInspector.byTarget(in: identified).values.joined())
         }
         return result
-    }
-
-    private func hasWindowControls(_ element: AXUIElement) -> Bool? {
-        for attribute in [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute, "AXFullScreenButton"] {
-            var value: CFTypeRef?
-            let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-            switch error {
-            case .success:
-                if value != nil { return true }
-            case .noValue, .attributeUnsupported:
-                continue
-            default:
-                // A timeout or failed query is not evidence that a control is absent.
-                return nil
-            }
-        }
-        return false
     }
 
     nonisolated private static func capture(_ window: SCWindow) async -> CGImage? {
@@ -499,18 +453,7 @@ final class WindowService {
         return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
     }
 
-    private func axFrame(_ element: AXUIElement) -> CGRect? {
-        guard let position = axValue(element, kAXPositionAttribute as CFString),
-              let size = axValue(element, kAXSizeAttribute as CFString),
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
-        else { return nil }
-        var point = CGPoint.zero
-        var dimensions = CGSize.zero
-        guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
-              AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions)
-        else { return nil }
-        return CGRect(origin: point, size: dimensions)
-    }
+
 
     fileprivate static func displayID(_ screen: NSScreen) -> CGDirectDisplayID? {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value

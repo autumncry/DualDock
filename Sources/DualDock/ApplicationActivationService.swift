@@ -367,24 +367,46 @@ enum VerifiedWindowActivation {
         return frame
     }
 
+    /// WindowServer only nominates same-process companions. Matching bounds
+    /// alone cannot distinguish two documents opened in the same location.
+    nonisolated static func possibleCompanions(windowID: CGWindowID, pid: pid_t,
+                                               in ordered: [[String: Any]]) -> Set<CGWindowID> {
+        guard let row = sourceRow(in: ordered, windowID: windowID, pid: pid), let target = contentFrame(row) else { return [] }
+        return Set(ordered.compactMap { candidate -> CGWindowID? in
+            guard (candidate[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  let id = (candidate[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != windowID,
+                  let frame = contentFrame(candidate), PreviewWindowPolicy.coincident(frame, target) else { return nil }
+            return id
+        })
+    }
+
     /// App reopen has no window-ID argument. For a covered window we can
     /// use it only if this exact document is the app's sole visible content.
-    nonisolated static func isSoleVisibleContent(windowID: CGWindowID, pid: pid_t, in ordered: [[String: Any]]) -> Bool {
-        let own = ordered.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && contentFrame($0) != nil }
+    nonisolated static func isSoleVisibleContent(windowID: CGWindowID, pid: pid_t, in ordered: [[String: Any]],
+                                                 companions: Set<CGWindowID> = []) -> Bool {
+        let ignored = companions.isEmpty ? [] : companions.intersection(possibleCompanions(windowID: windowID, pid: pid, in: ordered))
+        let own = ordered.filter {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && contentFrame($0) != nil
+                && !ignored.contains(($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0)
+        }
         return own.count == 1 && (own[0][kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID
     }
 
     /// Window ordering is front to back. A document on a different display
     /// can lead the global list without obscuring the target. Within one app,
     /// selecting a different document must still bring that exact document forward.
-    nonisolated static func isExposed(windowID: CGWindowID, pid: pid_t, in ordered: [[String: Any]]) -> Bool {
+    nonisolated static func isExposed(windowID: CGWindowID, pid: pid_t, in ordered: [[String: Any]],
+                                      companions: Set<CGWindowID> = []) -> Bool {
         guard let index = ordered.firstIndex(where: {
             ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID &&
             ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
         }), let target = contentFrame(ordered[index]) else { return false }
         return !ordered[..<index].contains { row in
             guard let other = contentFrame(row) else { return false }
-            if (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid { return true }
+            if (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid {
+                let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value
+                return !(id.map(companions.contains) == true && PreviewWindowPolicy.coincident(other, target))
+            }
             let overlap = other.intersection(target)
             return overlap.width > 1 && overlap.height > 1
         }
@@ -404,13 +426,29 @@ enum VerifiedWindowActivation {
                     capturedPath: applicationPath, capturedLaunchDate: launchDate,
                     liveBundleID: app.bundleIdentifier, livePath: app.bundleURL?.path, liveLaunchDate: app.launchDate)
         }
-        func exposure(acceptProxy: Bool = false) -> Exposure? {
+        var inspected: Set<CGWindowID> = []
+        var companions: Set<CGWindowID> = []
+        func exposure(acceptProxy: Bool = false) async -> Exposure? {
             guard live() else { return nil }
             guard let row = sourceRow(windowID: windowID, pid: pid) else { return .notListed }
             guard (row[kCGWindowIsOnscreen as String] as? Bool) == true else { return .orderedOut }
             guard (app.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) ||
                     (acceptProxy && proxyFront()) else { return .background }
-            return isExposed(windowID: windowID, pid: pid, in: orderedOnscreenRows()) ? .front : .background
+            var rows = orderedOnscreenRows()
+            let candidates = possibleCompanions(windowID: windowID, pid: pid, in: rows)
+            if candidates != inspected {
+                inspected = candidates
+                companions = await Task.detached(priority: .userInitiated) {
+                    let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+                    return WindowCompanionInspector.confirmed(for: windowID, pid: pid, candidates: candidates,
+                        allowed: { isCurrent() && ProcessInfo.processInfo.systemUptime < deadline })
+                }.value
+                guard live() else { return nil }
+                guard (app.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+                    || (acceptProxy && proxyFront()) else { return .background }
+                rows = orderedOnscreenRows()
+            }
+            return isExposed(windowID: windowID, pid: pid, in: rows, companions: companions) ? .front : .background
         }
         let previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
         func focusStillBelongsToRequest() -> Bool {
@@ -436,7 +474,7 @@ enum VerifiedWindowActivation {
         }
         // Only a freshly matched AX object can bridge a missing CG record
         // during a Space transition; a cached or preview ID alone cannot.
-        guard let initial = exposure(), initial != .notListed || nativeTargetConfirmed else { return false }
+        guard let initial = await exposure(), initial != .notListed || nativeTargetConfirmed else { return false }
         if initial == .front && stableFor == 0 { return true }
         var didRequestReopen = false
         if initial == .orderedOut && reopenOrderedOut {
@@ -454,7 +492,7 @@ enum VerifiedWindowActivation {
         var attempts = 0
         var exposedSince: TimeInterval?
         while ProcessInfo.processInfo.systemUptime < deadline {
-            guard let current = exposure(acceptProxy: true), current != .notListed || nativeTargetConfirmed else { return false }
+            guard let current = await exposure(acceptProxy: true), current != .notListed || nativeTargetConfirmed else { return false }
             if current == .front {
                 let now = ProcessInfo.processInfo.systemUptime
                 let since = exposedSince ?? now
@@ -467,7 +505,7 @@ enum VerifiedWindowActivation {
             exposedSince = nil
             guard focusStillBelongsToRequest() else { return false }
             if !didRequestReopen, current == .background, ProcessInfo.processInfo.systemUptime >= start + 0.3,
-               isSoleVisibleContent(windowID: windowID, pid: pid, in: orderedOnscreenRows()) {
+               isSoleVisibleContent(windowID: windowID, pid: pid, in: orderedOnscreenRows(), companions: companions) {
                 didRequestReopen = true
                 _ = await reopen()
                 continue
@@ -482,7 +520,7 @@ enum VerifiedWindowActivation {
             do { try await Task.sleep(nanoseconds: 40_000_000) }
             catch { return false }
         }
-        return exposure(acceptProxy:true) == .front &&
+        return await exposure(acceptProxy:true) == .front &&
             (stableFor == 0 || exposedSince.map { ProcessInfo.processInfo.systemUptime - $0 >= stableFor } == true)
     }
 

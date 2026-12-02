@@ -86,6 +86,28 @@ struct WindowMinimizedTransitionChecks {
               !VerifiedWindowActivation.isSoleVisibleContent(windowID:310,pid:40,in:[covering]),
               "Reopen was permitted for an ambiguous or absent target")
 
+        let overlay = row(320, 40)
+        let confirmed: Set<CGWindowID> = [320]
+        func exposedWithCompanion(_ rows: [[String: Any]]) -> Bool {
+            VerifiedWindowActivation.isExposed(windowID: 310, pid: 40, in: rows, companions: confirmed)
+        }
+        check(VerifiedWindowActivation.possibleCompanions(windowID: 310, pid: 40,
+                  in: [overlay, sibling, covering, utility, target]) == [311, 320],
+              "Only same-process coincident content rows should be nominated")
+        check(!exposed([overlay, target]) && exposedWithCompanion([overlay, target]),
+              "Only a positively identified companion may be ignored")
+        check(!exposedWithCompanion([overlay, sibling, target]), "A second standard window at identical bounds was ignored")
+        check(!exposedWithCompanion([covering, overlay, target]), "The real foreground window was ignored")
+        check(!exposedWithCompanion([row(320, 50), target]), "A different process reused companion evidence")
+        check(!exposedWithCompanion([row(320, 40, targetFrame.offsetBy(dx: 2, dy: 0)), target]),
+              "A moved helper reused evidence from an outdated frame")
+        check(VerifiedWindowActivation.isSoleVisibleContent(windowID: 310, pid: 40, in: [covering, overlay, target],
+                                                           companions: confirmed),
+              "A confirmed companion disabled exact single-document recovery")
+        check(!VerifiedWindowActivation.isSoleVisibleContent(windowID: 310, pid: 40, in: [overlay, target, sibling],
+                                                            companions: confirmed),
+              "A genuine second document was hidden from single-document recovery")
+
         let knownLayers: [CGWindowID: Int] = [69: 0, 113: 3, 115: 0]
         check(!WindowInteractionBackend.eligibleContentWindow(id: 113, knownLayers: knownLayers),
               "A floating AXStandardWindow displaced the app's ordered-out content")

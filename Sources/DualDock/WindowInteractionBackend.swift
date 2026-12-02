@@ -296,6 +296,9 @@ final class WindowInteractionBackend {
                 windows.append(candidate)
             }
             var seen: Set<CGWindowID> = []
+            var unknownWindows: [WindowCompanionInspector.Identified] = []
+            var standardWindows: [WindowCompanionInspector.Identified] = []
+            var items: [DockWindowItem] = []
             for window in windows {
                 guard !reader.expired else { return .unavailable }
                 var pid: pid_t = 0
@@ -304,6 +307,9 @@ final class WindowInteractionBackend {
                 guard let role = reader.value(window, kAXRoleAttribute) as? String else { return .unavailable }
                 guard role == kAXWindowRole else { continue }
                 guard let subrole = reader.value(window, kAXSubroleAttribute) as? String else { return .unavailable }
+                if subrole == kAXUnknownSubrole, let id = reader.windowID(window) {
+                    unknownWindows.append((id, window))
+                }
                 guard subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole else { continue }
                 guard let frame = reader.frame(window) else { return .unavailable }
                 guard frame.width >= 80, frame.height >= 50 else { continue }
@@ -318,13 +324,23 @@ final class WindowInteractionBackend {
                                                   applicationPath: process.path, windowID: id)
                 guard liveApplication(identity, expected: nil) != nil else { continue }
                 let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-                result.append(.init(id: identity, title: title?.isEmpty == false ? title! : L("未命名窗口", "Untitled Window"), frame: frame,
+                if subrole == kAXStandardWindowSubrole && !minimized { standardWindows.append((id, window)) }
+                items.append(.init(id: identity, title: title?.isEmpty == false ? title! : L("未命名窗口", "Untitled Window"), frame: frame,
                     isMinimized: minimized, isFullscreen: fullscreen,
                     isMaximized: displays.contains { DockVisibilityPolicy.isMaximizedWindow(frame, in: $0.workarea)
                         || DockVisibilityPolicy.isMaximizedWindow(frame, in: $0.frame) },
-                    isFrontmost: process.active && isFocused && !minimized
-                        && VerifiedWindowActivation.isExposed(windowID: id, pid: process.pid, in: ordered),
+                    isFrontmost: process.active && isFocused && !minimized,
                     isFocused: isFocused, isMain: main.map { CFEqual($0, window) } ?? false))
+            }
+            // AX documents and overlays were already identified above. Never
+            // rescan N windows for each of N documents on the click path.
+            let companions = unknownWindows.isEmpty || standardWindows.isEmpty ? [:] :
+                WindowCompanionInspector.byTarget(in: standardWindows + unknownWindows, allowed: { !reader.expired })
+            for var item in items {
+                item.companionIDs = companions[item.id.windowID] ?? []
+                item.isFrontmost = item.isFrontmost && VerifiedWindowActivation.isExposed(windowID: item.id.windowID,
+                    pid: process.pid, in: ordered, companions: item.companionIDs)
+                result.append(item)
             }
         }
         guard !reader.expired, !reader.hasReadFailure else { return .unavailable }
@@ -372,6 +388,10 @@ final class WindowInteractionBackend {
         if action == .minimize {
             // A user focus change or newly maximized window wins over a queued
             // click. Never minimize a different/newly focused document.
+            // Recheck only the companion IDs already attested for this selected
+            // item. A newly appeared or unrecognized sibling must block the click.
+            let companions = WindowCompanionInspector.confirmed(for: item.id.windowID, pid: pid,
+                candidates: item.companionIDs, windows: windows, allowed: { !reader.expired })
             let focused = reader.element(application, kAXFocusedWindowAttribute)
             let ownerFocused = reader.value(application, kAXFrontmostAttribute) as? Bool == true &&
                 focused.map { CFEqual($0, target) } == true
@@ -380,7 +400,7 @@ final class WindowInteractionBackend {
             } ?? false
             guard ownerFocused || proxyFocused,
                   VerifiedWindowActivation.isExposed(windowID: item.id.windowID, pid: item.id.pid,
-                      in: VerifiedWindowActivation.orderedOnscreenRows()),
+                      in: VerifiedWindowActivation.orderedOnscreenRows(), companions: companions),
                   reader.value(target, "AXFullScreen") as? Bool != true,
                   let frame = reader.frame(target),
                   !displays.contains(where: { DockVisibilityPolicy.isMaximizedWindow(frame, in: $0.workarea)

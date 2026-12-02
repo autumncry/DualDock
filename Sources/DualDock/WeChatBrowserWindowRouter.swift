@@ -63,7 +63,8 @@ final class WeChatBrowserWindowRouter {
                       (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 else { return nil }
                 return (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value
             }
-            let exposed = owned.filter { VerifiedWindowActivation.isExposed(windowID:$0.id.windowID, pid:pair.host.pid, in:rows) }
+            let exposed = owned.filter { VerifiedWindowActivation.isExposed(windowID:$0.id.windowID, pid:pair.host.pid,
+                                                                            in:rows, companions:$0.companionIDs) }
             return Observation(windows: owned, visibleIDs: Set(visible), exposedIDs: Set(exposed.map { $0.id.windowID }),
                                companionIDs: Self.companionIDs(pair: pair, windows: owned),
                                frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)

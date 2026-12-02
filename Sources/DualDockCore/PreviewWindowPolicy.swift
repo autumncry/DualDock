@@ -48,6 +48,22 @@ public enum PreviewWindowPolicy {
         }.map(\.windowID))
     }
 
+    /// Index each confirmed helper by the standard windows whose AX frame it
+    /// actually follows. An overlay elsewhere in the same app still blocks.
+    public static func companionOverlayIDsByTarget(in windows: [AccessibilityWindow]) -> [UInt32: Set<UInt32>] {
+        let ids = companionOverlayIDs(in: windows)
+        guard !ids.isEmpty else { return [:] }
+        let overlays = windows.filter { ids.contains($0.windowID) }
+        var result: [UInt32: Set<UInt32>] = [:]
+        for window in windows where window.role == "AXWindow" && window.subrole == "AXStandardWindow" {
+            guard let frame = window.frame else { continue }
+            for overlay in overlays where overlay.frame.map({ coincident($0, frame) }) == true {
+                result[window.windowID, default: []].insert(overlay.windowID)
+            }
+        }
+        return result
+    }
+
     /// Cheap structural pass, so native callers only inspect capabilities for a
     /// possible helper layer, not every normal application window.
     public static func possibleCompanionOverlayIDs(in windows: [AccessibilityWindow]) -> Set<UInt32> {
@@ -57,10 +73,14 @@ public enum PreviewWindowPolicy {
                   let frame = candidate.frame, valid(frame) else { return false }
             return standard.contains { sibling in
                 guard sibling.windowID != candidate.windowID, let other = sibling.frame, valid(other) else { return false }
-                return abs(frame.minX - other.minX) <= 1 && abs(frame.minY - other.minY) <= 1
-                    && abs(frame.width - other.width) <= 1 && abs(frame.height - other.height) <= 1
+                return coincident(frame, other)
             }
         }.map(\.windowID))
+    }
+
+    public static func coincident(_ first: CGRect, _ second: CGRect) -> Bool {
+        abs(first.minX - second.minX) <= 1 && abs(first.minY - second.minY) <= 1
+            && abs(first.width - second.width) <= 1 && abs(first.height - second.height) <= 1
     }
 
     private static func valid(_ frame: CGRect) -> Bool {

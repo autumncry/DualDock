@@ -10,7 +10,7 @@ xcrun swiftc -swift-version 5 -O -emit-module -emit-library -module-name DualDoc
 xcrun swiftc -swift-version 5 -O \
   "$ROOT_DIR/Sources/DualDock/AppLanguage.swift" "$ROOT_DIR/Sources/DualDock/WeChatBrowserWindowRouter.swift" "$ROOT_DIR/Sources/DualDock/WindowInteractionService.swift" \
   "$ROOT_DIR/Sources/DualDock/WindowInteractionBackend.swift" \
-  "$ROOT_DIR/Sources/DualDock/ApplicationActivationService.swift" \
+  "$ROOT_DIR/Sources/DualDock/WindowCompanionInspector.swift" "$ROOT_DIR/Sources/DualDock/ApplicationActivationService.swift" \
   "$ROOT_DIR/Sources/DualDock/WindowService.swift" \
   "$ROOT_DIR/Sources/DualDock/FullscreenFallbackService.swift" \
   "$ROOT_DIR/Tests/WindowMinimizedTransitionChecks.swift" \

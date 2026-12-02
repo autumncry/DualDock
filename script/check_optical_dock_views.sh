@@ -18,7 +18,7 @@ xcrun swiftc -swift-version 5 -O \
   "$CHECK_DIR/Sources/DualDock/DockDisplayInfo.swift" "$CHECK_DIR/Sources/DualDock/DockPresentation.swift" \
   "$CHECK_DIR/Sources/DualDock/NativeDockMetricsService.swift" \
   "$CHECK_DIR/Sources/DualDock/IconArtworkBounds.swift" "$CHECK_DIR/Sources/DualDock/AppStore.swift" "$CHECK_DIR/Sources/DualDock/WindowService.swift" \
-  "$CHECK_DIR/Sources/DualDock/FullscreenFallbackService.swift" "$CHECK_DIR/Sources/DualDock/ApplicationActivationService.swift" \
+  "$CHECK_DIR/Sources/DualDock/FullscreenFallbackService.swift" "$CHECK_DIR/Sources/DualDock/WindowCompanionInspector.swift" "$CHECK_DIR/Sources/DualDock/ApplicationActivationService.swift" \
   "$CHECK_DIR/Sources/DualDock/SystemDockService.swift" "$CHECK_DIR/Sources/DualDock/DockBadgeService.swift" \
   "$CHECK_DIR/OpticalDockViewChecks.swift" \
   -I "$CHECK_DIR" -L "$CHECK_DIR" -lDualDockCore -Xlinker -rpath -Xlinker "$CHECK_DIR" \
