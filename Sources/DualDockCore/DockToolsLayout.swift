@@ -4,14 +4,14 @@ import Foundation
 /// never adds or removes a tool from the shelf.
 public struct DockToolsLayout: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        case music, calendar, weather, launcher
+        case music, calendar, weather, launcher, todo
         case systemStatus, battery, storage, focusTimer
         case codexQuota, claudeQuota, geminiQuota, cursorQuota
 
         public var defaultSpan: Int {
             switch self {
             case .music, .codexQuota, .claudeQuota, .geminiQuota, .cursorQuota: return 3
-            case .calendar, .systemStatus, .storage, .focusTimer: return 2
+            case .calendar, .todo, .systemStatus, .storage, .focusTimer: return 2
             case .weather, .launcher, .battery: return 1
             }
         }

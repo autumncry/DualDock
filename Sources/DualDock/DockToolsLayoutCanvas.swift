@@ -243,6 +243,8 @@ private struct CanvasCard: View {
     @ViewBuilder var body: some View {
         if let provider = card.kind.quotaProvider {
             AIQuotaPreviewView(provider: provider, service: quota, span: span).allowsHitTesting(false)
+        } else if card.kind == .todo {
+            TodoShelfFace()
         } else if card.kind == .focusTimer {
             TimerPreviewFace(metrics: metrics, span: span)
                 .padding(.horizontal, span == 1 ? 2 : 5)

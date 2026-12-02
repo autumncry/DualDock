@@ -31,6 +31,14 @@ struct StandardToolFace: View {
     let horizontal: Bool
 
     var body: some View {
+        if card.kind == .calendar {
+            CalendarShelfFace(data: data, span: span, horizontal: horizontal)
+        } else {
+            standardFace
+        }
+    }
+
+    private var standardFace: some View {
         GeometryReader { geometry in
             let compact = span == 1 || (horizontal ? geometry.size.width < 60 : geometry.size.height < 56)
             let row = horizontal && !compact
@@ -70,7 +78,6 @@ struct StandardToolFace: View {
 
     private var tint: Color {
         switch card.kind {
-        case .calendar: return .orange
         case .weather: return .cyan
         default: return .accentColor
         }
@@ -91,9 +98,6 @@ struct StandardToolFace: View {
         case .weather:
             if case .conditions(let value, _) = data.weather { return value.degrees + "  " + value.city.name }
             return cityName ?? localize("设置城市", "Choose City")
-        case .calendar:
-            if case .upcoming(let event, _, _) = data.calendar { return event }
-            return Date.now.formatted(.dateTime.month().day().locale(Locale(identifier: localize.rawValue)))
         default: return card.title
         }
     }
@@ -107,19 +111,6 @@ struct StandardToolFace: View {
             case .unavailable: return localize("天气暂不可用", "Weather unavailable")
             case .conditions(let reading, let stale):
                 return stale ? localize("上次天气", "Last update") : reading.condition(in: localize).text
-            }
-        case .calendar:
-            switch data.calendar {
-            case .notDetermined: return localize("连接日历", "Connect calendars")
-            case .denied: return localize("需要日历权限", "Calendar access needed")
-            case .empty: return localize("未来 7 天无日程", "No events in 7 days")
-            case .unavailable: return localize("日历暂不可用", "Calendar unavailable")
-            case .upcoming(_, let start, let allDay):
-                let locale = Locale(identifier: localize.rawValue)
-                let day = start.formatted(.dateTime.weekday(.abbreviated).locale(locale))
-                if allDay { return day + " · " + localize("全天", "All day") }
-                let time = start.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale))
-                return Calendar.current.isDateInToday(start) || !horizontal ? time : day + " " + time
             }
         case .launcher:
             guard let entry = card.destination else { return "" }

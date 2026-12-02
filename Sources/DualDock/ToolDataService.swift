@@ -40,6 +40,7 @@ final class ToolDataService: ObservableObject {
         var musicEnabled = false
         var lastWeather: ToolWeatherReading?
         var calendarMode: String?
+        var calendarOptions: ToolCalendarOptions?
     }
 
     @Published private(set) var music: ToolMusicState = .disconnected
@@ -52,6 +53,7 @@ final class ToolDataService: ObservableObject {
     @Published private(set) var musicBusy = false
     @Published private(set) var calendarBusy = false
     @Published private(set) var calendarMode: ToolCalendarMode
+    @Published private(set) var calendarOptions: ToolCalendarOptions
 
     private let environment: Environment
     private let stateFile: URL
@@ -76,6 +78,7 @@ final class ToolDataService: ObservableObject {
         let saved = (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: stateFile))) ?? Saved()
         state = saved
         calendarMode = saved.calendarMode.flatMap(ToolCalendarMode.init(rawValue:)) ?? .month
+        calendarOptions = saved.calendarOptions ?? ToolCalendarOptions()
     }
 
     deinit {
@@ -272,12 +275,31 @@ final class ToolDataService: ObservableObject {
         save()
     }
 
+    func setCalendarOptions(_ options: ToolCalendarOptions) {
+        guard options != calendarOptions else { return }
+        let eventsChanged = options.showSystemEvents != calendarOptions.showSystemEvents
+        calendarOptions = options
+        state.calendarOptions = options
+        save()
+        if eventsChanged {
+            calendarRevision &+= 1
+            calendarAuthorization?.cancel()
+            calendarAuthorization = nil
+            calendarBusy = false
+            if !options.showSystemEvents { calendar = .notDetermined }
+            updateCalendarLoop()
+        }
+    }
+
     func readCalendarEvents(in interval: DateInterval) async -> ToolCalendarRead {
-        await environment.calendarEvents(interval)
+        guard calendarOptions.showSystemEvents else { return .events([]) }
+        let revision = calendarRevision
+        let result = await environment.calendarEvents(interval)
+        return calendarOptions.showSystemEvents && calendarRevision == revision ? result : .events([])
     }
 
     func authorizeCalendar() {
-        guard !calendarBusy else { return }
+        guard calendarOptions.showSystemEvents, !calendarBusy else { return }
         calendarBusy = true
         calendarRevision &+= 1
         let fetch = environment.calendar
@@ -293,7 +315,7 @@ final class ToolDataService: ObservableObject {
     private func updateCalendarLoop() {
         calendarLoop?.cancel()
         calendarLoop = nil
-        guard demand.contains(.calendar) else { return }
+        guard calendarOptions.showSystemEvents, demand.contains(.calendar) else { return }
         let fetch = environment.calendar
         calendarLoop = Task { [weak self] in
             while !Task.isCancelled {

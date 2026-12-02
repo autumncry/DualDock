@@ -26,7 +26,7 @@ Mac 内屏和外接显示器可以同时显示 Dock。每块屏幕可单独选�
 
 用双指在应用页和工具页之间循环切换。水平 Dock 上下滑，侧边 Dock 左右滑。同向滑两次即可回到原页，也可以从菜单栏切页。
 
-工具页可放音乐、日历、系统状态、快捷入口，以及 Codex、Gemini、Claude 和 Cursor 的额度卡。在「设置 → Dock → 工具页」点「编辑」，可拖动卡片、调整宽度。[工具页指南](docs/tools.md)
+工具页可放 ToDo、离线日历、音乐、系统状态、快捷入口，以及 Codex、Gemini、Claude 和 Cursor 的额度卡。待办支持三级缩进和标签，日历可查看农历、放假调休和当天完成的事项。在「设置 → Dock → 工具页」点「编辑」添加卡片。[工具页指南](docs/tools.md)
 
 <img src="docs/images/tools-page.png" width="654" alt="工具页上的音乐播放器已展开，旁边可见日历、专注计时、Gemini 额度和快捷指令">
 

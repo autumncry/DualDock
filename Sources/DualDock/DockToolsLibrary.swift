@@ -34,7 +34,7 @@ enum ToolLibraryItem: Hashable, Identifiable {
     }
 
     static let items: [Self] = [
-        .widget(.systemStatus), .widget(.focusTimer), .widget(.codexQuota), .widget(.music),
+        .widget(.systemStatus), .widget(.focusTimer), .widget(.todo), .widget(.codexQuota), .widget(.music),
         .widget(.weather), .widget(.calendar), .widget(.claudeQuota), .widget(.geminiQuota), .widget(.cursorQuota),
         .widget(.battery), .widget(.storage), .destination(.shortcut), .destination(.application),
         .destination(.website), .destination(.file)
@@ -46,7 +46,7 @@ enum ToolLibraryItem: Hashable, Identifiable {
         case .widget(.codexQuota), .widget(.claudeQuota), .widget(.geminiQuota), .widget(.cursorQuota): return .ai
         case .widget(.music): return .media
         case .widget(.calendar), .widget(.weather): return .life
-        case .widget(.focusTimer), .widget(.launcher), .destination: return .tools
+        case .widget(.focusTimer), .widget(.todo), .widget(.launcher), .destination: return .tools
         }
     }
 
@@ -72,7 +72,8 @@ enum ToolLibraryItem: Hashable, Identifiable {
         case .widget(.geminiQuota): return l("Gemini 剩余额度与重置倒计时", "Gemini quota and reset countdown")
         case .widget(.music): return l("查看正在播放的音乐与播放列表", "Now Playing and the current playlist")
         case .widget(.weather): return l("查看所选城市的天气", "Forecast for a city")
-        case .widget(.calendar): return l("月视图、周视图与日程", "Month, week and upcoming events")
+        case .widget(.calendar): return l("月视图、周视图、农历与节假日", "Month, week, lunar dates and holidays")
+        case .widget(.todo): return l("每日待办、子任务与标签", "Daily tasks, subtasks and tags")
         case .destination(.application): return l("打开所选应用", "Launch a chosen app")
         case .destination(.file): return l("打开本机文件或目录", "Open a local item")
         case .destination(.website): return l("打开指定网页", "Open a web address")
@@ -89,7 +90,8 @@ enum ToolLibraryItem: Hashable, Identifiable {
         case .widget(.geminiQuota): return l("本机登录的 Google Antigravity CLI", "Your local Google Antigravity CLI")
         case .widget(.music): return l("本机音乐 App，按需授权", "Music app with your permission")
         case .widget(.weather): return "MET Norway / Open-Meteo"
-        case .widget(.calendar): return l("系统日期，日程需日历访问权限", "System date and optional calendar access")
+        case .widget(.calendar): return l("本地日历；系统日程可选", "Local calendar with optional system events")
+        case .widget(.todo): return l("待办和标签保存在这台 Mac", "Tasks and tags are saved on this Mac")
         case .widget(.systemStatus), .widget(.storage), .widget(.battery): return "macOS"
         case .widget(.focusTimer): return "DualDock"
         case .destination(.shortcut): return l("本机快捷指令 App", "Shortcuts on this Mac")

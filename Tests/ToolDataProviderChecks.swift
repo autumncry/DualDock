@@ -105,7 +105,11 @@ private final class WeatherURLProtocol: URLProtocol {
         service.setWeatherCity(a)
         check(await fixtures.counts() == [0, 0, 0, 0, 0], "Cold start must not read user data or access the network")
         service.setVisible(true, for: "internal")
-        check(await eventually { await fixtures.counts() == [0,1,1,0,0] }, "First visible screen should read only enabled providers without prompting")
+        check(await eventually { await fixtures.counts() == [0,0,1,0,0] }, "A local-only calendar must not poll EventKit or request access")
+        var options = service.calendarOptions
+        options.showSystemEvents = true
+        service.setCalendarOptions(options)
+        check(await eventually { await fixtures.counts() == [0,1,1,0,0] }, "Opted-in calendar should read without prompting")
         service.setVisible(true, for: "external")
         service.setVisible(false, for: "internal")
         service.setWeatherCity(b)

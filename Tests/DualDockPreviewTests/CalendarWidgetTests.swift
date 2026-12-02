@@ -48,6 +48,36 @@ final class CalendarWidgetTests: XCTestCase {
         XCTAssertEqual(agenda.byDay.count, 2)
     }
 
+    func testLunarDatesUseDisplayedGregorianDayIncludingLeapMonths() throws {
+        for zone in ["Pacific/Kiritimati", "America/Los_Angeles", "Asia/Shanghai"] {
+            var cal = gregorian()
+            cal.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            let normal = try XCTUnwrap(ToolCalendarLunarDay(date: date(2025, 6, 25, in: cal), calendar: cal))
+            XCTAssertEqual(normal.short(in: .simplifiedChinese), "六月")
+            let leap = try XCTUnwrap(ToolCalendarLunarDay(date: date(2025, 7, 25, in: cal), calendar: cal))
+            XCTAssertEqual(leap.short(in: .simplifiedChinese), "闰六月")
+            XCTAssertEqual(leap.full(in: .english), "Lunar leap month 6, day 1")
+            let newYear = try XCTUnwrap(ToolCalendarLunarDay(date: date(2026, 2, 17, 23, in: cal), calendar: cal))
+            XCTAssertEqual(newYear.full(in: .simplifiedChinese), "农历正月初一")
+        }
+    }
+
+    func testWeekStartPreferenceAppliesToCalendarHeaderAndPeriod() throws {
+        let original = gregorian(first: 7)
+        let selected = date(2027, 1, 3, in: original)
+        for (start, first, heading) in [(ToolCalendarWeekStart.monday, 2, "Mon"), (.sunday, 1, "Sun"), (.system, 7, "Sat")] {
+            let cal = start.applying(to: original)
+            XCTAssertEqual(cal.firstWeekday, first)
+            XCTAssertEqual(ToolCalendarPeriod.weekdayLabels(in: cal, locale: .init(identifier: "en_US")).first, heading)
+            let week = try XCTUnwrap(ToolCalendarPeriod(containing: selected, mode: .week, calendar: cal))
+            XCTAssertEqual(week.days.count, 7)
+            XCTAssertTrue(week.days.contains(selected))
+            XCTAssertEqual(cal.component(.weekday, from: try XCTUnwrap(week.days.first)), first)
+            let month = try XCTUnwrap(ToolCalendarPeriod(containing: selected, mode: .month, calendar: cal))
+            XCTAssertEqual(month.leadingSlots, (6 - first + 7) % 7)
+        }
+    }
+
     private actor Days {
         var requests = [DateInterval]()
         var permissionRequests = 0
@@ -87,7 +117,7 @@ final class CalendarWidgetTests: XCTestCase {
         XCTAssertEqual(json["calendarMode"] as? String, "week")
     }
 
-    func testOpeningCalendarWithUndeterminedAccessShowsCurrentMonthWithoutPrompting() async throws {
+    func testLocalCalendarOpensWithoutRequestingEventsOrPermission() async throws {
         _ = NSApplication.shared
         let calendar = gregorian()
         let today = date(2026, 11, 27, in: calendar)
@@ -97,25 +127,21 @@ final class CalendarWidgetTests: XCTestCase {
             .environment(\.dualDockLanguage, .english)
             .background(Color(nsColor: .windowBackgroundColor))
         let host = NSHostingController(rootView: root)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 290, height: 416), styleMask: .borderless,
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 322, height: 416), styleMask: .borderless,
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
         window.contentViewController = host
         defer { window.close() }
         host.view.layoutSubtreeIfNeeded()
-        for _ in 0..<100 {
-            if await days.requests.count > 0 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let period = try XCTUnwrap(ToolCalendarPeriod(containing: today, mode: .month, calendar: calendar))
+        try await Task.sleep(for: .milliseconds(80))
         let requests = await days.requests
-        XCTAssertEqual(requests, [period.interval])
+        XCTAssertTrue(requests.isEmpty)
         let prompted = await days.permissionRequests
         XCTAssertEqual(prompted, 0)
-        let size = host.sizeThatFits(in: CGSize(width: 290, height: 700))
-        XCTAssertEqual(size.width, 290, accuracy: 1)
-        XCTAssertGreaterThan(size.height, 275) // six calendar rows plus the permission and Calendar actions
+        let size = host.sizeThatFits(in: CGSize(width: 322, height: 700))
+        XCTAssertEqual(size.width, 322, accuracy: 1)
+        XCTAssertGreaterThan(size.height, 240) // Six date rows plus the selected date.
         if let out = ProcessInfo.processInfo.environment["DUALDOCK_CALENDAR_RENDER_DIR"] {
             window.setContentSize(size)
             host.view.frame = CGRect(origin: .zero, size: size)
@@ -126,6 +152,74 @@ final class CalendarWidgetTests: XCTestCase {
             host.view.cacheDisplay(in: host.view.bounds, to: rep)
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
         }
+    }
+
+    func testLunarHolidaysAndCrossDateCompletedTasksUpdateTheLocalCalendar() async throws {
+        _ = NSApplication.shared
+        let cal = gregorian()
+        let today = date(2026, 2, 17, in: cal)
+        let dir = try scratch()
+        let days = Days(.notDetermined)
+        let data = ToolDataService(directory: dir, environment: environment(days))
+        var options = data.calendarOptions
+        options.showLunar = true
+        options.showHolidays = true
+        options.showCompletedTodos = true
+        data.setCalendarOptions(options)
+        let tasks = TodoStore(directory: dir, now: { today }, timeZone: { cal.timeZone })
+        let tag = try XCTUnwrap(tasks.createTag("工作"))
+        let priorDay = "2026-02-16", completionDay = "2026-02-17"
+        let parent = try XCTUnwrap(tasks.add("准备新年活动", day: priorDay, tagIDs: [tag]))
+        _ = try XCTUnwrap(tasks.addChild("确认场地", to: parent, tagIDs: [tag]))
+        _ = try XCTUnwrap(tasks.addChild("核对预算", to: parent))
+        let host = NSHostingController(rootView: ToolCalendarView(data: data, todos: tasks, calendar: cal, now: { today })
+            .environment(\.dualDockLanguage, .simplifiedChinese).environment(\.colorScheme, .dark)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentRect: NSRect(x: -8000, y: 50, width: 322, height: 560),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentViewController = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func fit(_ name: String) async throws -> CGSize {
+            try await Task.sleep(for: .milliseconds(80))
+            let size = host.sizeThatFits(in: .init(width: 322, height: 850))
+            window.setContentSize(size)
+            host.view.frame = .init(origin: .zero, size: size)
+            host.view.layoutSubtreeIfNeeded()
+            if let base = ProcessInfo.processInfo.environment["DUALDOCK_CALENDAR_RENDER_DIR"] {
+                let folder = URL(fileURLWithPath: base)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let rep = try XCTUnwrap(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
+                host.view.cacheDisplay(in: host.view.bounds, to: rep)
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(name + ".png"))
+            }
+            return size
+        }
+
+        let empty = try await fit("calendar-layers-pending")
+        XCTAssertTrue(tasks.complete(parent))
+        XCTAssertTrue(tasks.completed(on: priorDay).isEmpty)
+        XCTAssertEqual(tasks.completed(on: completionDay).count, 3)
+        let completed = try await fit("calendar-lunar-holiday-todo")
+        XCTAssertGreaterThan(completed.height, empty.height + 30)
+        options.weekStart = .sunday
+        data.setCalendarOptions(options)
+        data.setCalendarMode(.week)
+        let week = try await fit("calendar-layers-week-sunday")
+        XCTAssertLessThan(week.height, completed.height - 80)
+        options.showCompletedTodos = false
+        data.setCalendarOptions(options)
+        let hidden = try await fit("calendar-layers-without-todo")
+        XCTAssertLessThan(hidden.height, week.height - 40)
+        let newData = ToolDataService(directory: dir, environment: environment(days))
+        XCTAssertEqual(newData.calendarOptions, options)
+        let calls = await days.requests
+        let prompts = await days.permissionRequests
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(prompts, 0)
     }
 
     func testNativePeriodSwitchRendersDatesAndRequestsOnlyVisibleIntervals() async throws {
@@ -139,13 +233,16 @@ final class CalendarWidgetTests: XCTestCase {
             .init(title: "Next week", start: date(2026, 11, 30, 11, in: calendar), end: date(2026, 11, 30, 12, in: calendar), allDay: false)
         ]))
         let data = ToolDataService(directory: try scratch(), environment: environment(days))
+        var options = data.calendarOptions
+        options.showSystemEvents = true
+        data.setCalendarOptions(options)
         let before = await days.requests
         XCTAssertTrue(before.isEmpty)
         let root = ToolCalendarView(data: data, calendar: calendar, now: { today })
             .environment(\.dualDockLanguage, .simplifiedChinese)
             .background(Color(nsColor: .windowBackgroundColor))
         let host = NSHostingController(rootView: root)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 290, height: 435), styleMask: .borderless,
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 322, height: 435), styleMask: .borderless,
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
@@ -161,11 +258,11 @@ final class CalendarWidgetTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(10))
             }
             try await Task.sleep(for: .milliseconds(80))
-            let size = host.sizeThatFits(in: CGSize(width: 290, height: 700))
+            let size = host.sizeThatFits(in: CGSize(width: 322, height: 700))
             window.setContentSize(size)
             host.view.frame = CGRect(origin: .zero, size: size)
             host.view.layoutSubtreeIfNeeded()
-            XCTAssertEqual(size.width, 290, accuracy: 1)
+            XCTAssertEqual(size.width, 322, accuracy: 1)
             XCTAssertLessThan(size.height, 440)
             if let out = ProcessInfo.processInfo.environment["DUALDOCK_CALENDAR_RENDER_DIR"] {
                 let directory = URL(fileURLWithPath: out)

@@ -73,6 +73,10 @@ private struct DockToolTile: View {
                 AIQuotaCardView(provider: provider, service: store.quota, span: slot.span, horizontal: horizontal) { open in
                     store.setDetailOpen(open, cardID: card.id, on: displayID)
                 }
+            } else if card.kind == .todo {
+                TodoToolCardView(store: store.todos) { open in
+                    store.setDetailOpen(open, cardID: card.id, on: displayID)
+                }
             } else if card.kind.isLocalMetric {
                 LocalToolCardView(kind: card.kind, metrics: store.metrics, span: slot.span,
                                   horizontal: horizontal, visible: store.visibleDisplays.contains(displayID),
@@ -95,7 +99,7 @@ private struct DockToolTile: View {
                 }
                 .buttonStyle(.plain)
                     .toolCardPopover(isPresented: $showDetail) {
-                        if card.kind == .calendar { ToolCalendarView(data: data) }
+                        if card.kind == .calendar { ToolCalendarView(data: data, todos: store.todos) }
                         else { detail }
                     }
             }

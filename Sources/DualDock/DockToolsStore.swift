@@ -23,6 +23,7 @@ final class DockToolsStore: ObservableObject {
     @Published private(set) var saveIssue: LocalizedNotice?
     let data: ToolDataService
     let metrics: LocalToolMetrics
+    let todos: TodoStore
     let quota: AIQuotaService
     @Published var cityEditorRequested = false
     private var previewOpen = false
@@ -48,6 +49,7 @@ final class DockToolsStore: ObservableObject {
         url = directory.appendingPathComponent("tool-shelf.json")
         data = ToolDataService(directory: directory, environment: providerEnvironment)
         metrics = LocalToolMetrics(directory: directory)
+        todos = TodoStore(directory: directory)
         quota = AIQuotaService(directory: directory, environment: quotaEnvironment ?? .system)
         if FileManager.default.fileExists(atPath: url.path) {
             do {
@@ -268,6 +270,7 @@ extension ShelfLayout.Kind {
         case .music: return language("音乐", "Music")
         case .weather: return language("天气", "Weather")
         case .calendar: return language("日历", "Calendar")
+        case .todo: return "ToDo"
         case .launcher: return language("快捷入口", "Shortcut")
         case .systemStatus: return language("系统状态", "System Status")
         case .battery: return language("电池", "Battery")
@@ -285,6 +288,7 @@ extension ShelfLayout.Kind {
         case .music: return "music.note"
         case .weather: return "cloud.sun.fill"
         case .calendar: return "calendar"
+        case .todo: return "checklist"
         case .launcher: return "arrow.up.forward.app.fill"
         case .systemStatus: return "waveform.path.ecg"
         case .battery: return "battery.75percent"
