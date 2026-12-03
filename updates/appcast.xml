@@ -4,40 +4,38 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DualDock</title>
         <item>
-            <title>3.0.0</title>
-            <pubDate>Fri, 27 Nov 2026 18:08:29 +0800</pubDate>
+            <title>3.1.0</title>
+            <pubDate>Thu, 03 Dec 2026 21:34:36 +0800</pubDate>
             <link>https://github.com/autumncry/DualDock</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/autumncry/DualDock/releases/tag/v3.0.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>48</sparkle:version>
-            <sparkle:shortVersionString>3.0.0</sparkle:shortVersionString>
+            <sparkle:fullReleaseNotesLink>https://github.com/autumncry/DualDock/releases/tag/v3.1.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>59</sparkle:version>
+            <sparkle:shortVersionString>3.1.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# DualDock 3.0.0
+            <description sparkle:format="markdown"><![CDATA[# DualDock 3.1.0
 
-在 Dock 上双指滑动，即可在应用页与工具页之间切换。外接屏和内屏各自记住当前页面，切页时可以继续使用手头的窗口。
+- **ToDo 与离线日历。** 在「设置 → Dock → 工具页」添加 ToDo，可按日期记录待办、添加标签和设置三级缩进。完成父项会一并完成子项。日历支持显示当天完成的事项、农历，以及 2024–2027 年中国大陆法定节假日与补班。每周可从周一或周日开始，也可跟随系统。只有显示系统日程时才需要日历权限。
+- **逐屏自动隐藏。** 开启「最大化窗口时隐藏 Dock」后，单窗最大化或多个窗口平铺占满一块屏幕时，该屏的 Dock 会收起。移到边缘可唤出，解除平铺后恢复显示。
+- **应用分组与窗口预览。** 指针从图标移入分组或预览时，弹窗保持展开。边框标出当前选中的缩略图。修复了访达、飞书和 PLAUD 的部分窗口再次点击无法最小化，以及微信残留窗口画面无法前置的问题。运行指示点的形状、颜色、大小和间距均可在设置中预览和调整。
+- **工具页与专注计时。** 朝同一方向滑动即可循环切页，设置中可预览四种翻页效果。工具详情在对应卡片旁展开。专注计时新增常用时长和 ±5 分钟按钮，到点响铃约 6 秒，提醒卡保留至关闭或重新计时。
+- **系统状态与 AI 额度。** 系统状态卡轮流显示 CPU 和内存使用率。额度卡显示下次重置时间或倒计时，每家可单独选择每小时、每 5 小时或手动刷新。上次读数在重启后保留。
 
-- **自定义工具栏。** 在「设置 → Dock → 工具页」点「编辑」，从组件库拖入、移除或重排卡片，调整宽度和堆栈；确定后同步到各屏。
-- **音乐、日历与系统工具。** 音乐支持封面、进度、上下曲及当前播放列表。日历支持周／月视图和按日期查看日程。系统状态显示 CPU、内存和 Swap；还提供天气、电池、存储、专注计时和快捷入口。
-- **四家 AI 额度。** Codex 使用本机 Codex CLI；Gemini 查询 Antigravity 的 Gemini 额度；Claude Code 主动读取内置 `/usage`，无需发一条聊天消息，且会注明可能使用近期缓存。Cursor 首次使用须选择套餐：旧 Cursor CLI 用量页为试验性支持；同一 X 订阅可选择 Cursor 与 Grok 共享的额度池。付费 Cursor 余额及重置日期已按样例验证解析，未用真实付费订阅核对。Claude 的主动查询已在官方 CLI 和隔离订阅数据上验证；本机真实 CLI 返回需要订阅登录。
-- **升级与数据。** 应用、菜单栏图标和更新入口继续使用 DualDock。已有 2.x 用户可通过「检查更新」升级。若检测到试用版数据，会先备份原正式版配置，再沿用试用版配置；无试用配置则保留原设置。备份位于 `~/Library/Application Support/DualDock Backups/`。曾单独启用试用版登录项时，可在 macOS 登录项中关闭旧条目。
-
-适用于 Apple Silicon 和 macOS 14 或以上版本。首次安装如遇「无法验证开发者」，请参阅 DMG 中的双语安装指南。
+适用于 Apple Silicon Mac，需 macOS 14 或更新版本。DualDock 2.8.0 及以上版本可在「设置 → 支持 → 关于 DualDock」中检查更新。首次安装若提示「无法验证开发者」，请参阅 DMG 内的双语安装指南。
 
 ## English
 
-Swipe the Dock to switch between Apps and Tools. Each display remembers its own page while the active application stays in place.
+- **ToDo and offline calendar.** Add ToDo under Settings → Dock → Tools Page. Organize tasks by date, tag and up to three levels of indentation. Completing a parent also completes its children. Calendar can show tasks completed on a selected day, Chinese lunar dates, and mainland China’s 2024–2027 public holidays and working weekends. Start the week on Monday or Sunday, or follow the system. Calendar access is required only for system events.
+- **Per-display auto-hide.** With “Hide the Dock for maximized windows” enabled, a maximized window or a group of tiled windows can fill a display and hide its Dock. Move to that display’s edge to reveal it. Free up part of the workspace and the Dock returns.
+- **Groups and window previews.** Groups and previews stay open as the pointer moves into them. An outline marks the thumbnail that a click will bring forward. Fixes cover repeat-click minimization in Finder, Lark and PLAUD, and stale WeChat thumbnails. Preview and customize running indicators in Settings, including shape, color, resting and hovered sizes, and distance from the icon.
+- **Tools page and focus timer.** Swipe repeatedly in either direction to cycle between Apps and Tools. Preview four transition styles in Settings. Tool details open beside their cards. Pick a timer preset or adjust the session by five minutes. When time is up, a six-second ring sounds and the reminder stays open until dismissed or restarted.
+- **System status and AI quotas.** The system card alternates between CPU and memory usage. Quota cards show the next reset or a countdown. Set each provider to refresh hourly, every five hours or manually. Readings persist across restarts.
 
-- **Tools library.** Open Settings → Dock → Tools Page → Edit. Drag in cards, change their order and width, and stack related tools. Choose Done to apply your layout across displays.
-- **Music, calendar and system tools.** View artwork, scrub, change tracks or select from the current Music playlist. Browse calendar events by week, month or day; check CPU, memory, swap, battery and storage; add weather, timers and shortcuts.
-- **Four quota cards.** Codex reads local Codex CLI account limits. Gemini reads its Antigravity allowance. Claude invokes the built-in Claude Code `/usage` command without a chat turn; the CLI may return a cached reading. For Cursor, choose the experimental legacy CLI or the shared pool of the same X Subscription. Paid Cursor balances and reset dates were tested with fixtures, not a live paid account. Claude subscription reporting was tested with the official CLI and isolated subscription data; the live local CLI required subscription sign-in.
-- **Upgrade in place.** DualDock keeps the existing application and updater identity. If preview data is found, the app backs up the existing release configuration before importing the preview settings. Otherwise, your existing configuration carries forward. Backups are stored in `~/Library/Application Support/DualDock Backups/`. A separately enabled preview login item can be removed from macOS Login Items.
-
-For Apple Silicon Macs running macOS 14 or later. See the bilingual first-launch guide inside the DMG if macOS cannot verify the developer.
+For Apple Silicon Macs running macOS 14 or later. On DualDock 2.8.0 or later, choose Settings → Support → About DualDock → Check for Updates. If macOS cannot verify the developer on first launch, see the bilingual installation guide inside the DMG.
 ]]></description>
-            <enclosure url="https://github.com/autumncry/DualDock/releases/download/v3.0.0/DualDock-3.0.0-arm64.dmg" length="5067619" type="application/octet-stream" sparkle:edSignature="WA4rRDDqlkmfzq61OWbqPkLIhRKc7jOGNtcaUvh9psJzymOwKgnUcuqCHsIDVEA4HpE6bLTuX+up4YJoZfKfBQ=="></enclosure>
+            <enclosure url="https://github.com/autumncry/DualDock/releases/download/v3.1.0/DualDock-3.1.0-arm64.dmg" length="5479598" type="application/octet-stream" sparkle:edSignature="1PvXzi4kSugu4gBJJkHNXsoSLDd3Aoycfqeu9xn5rQU77+Omh/nBg3m9edYWldr9kM+pAm6k8OzBCGFRMhR1Dg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: tfX++PWGD6DnOOvmW6J8Hc29VpVf/Q4TBJQc4AxVCtXKcqLyduAuP7AwXadXaR/53QIfY2MhJmy7HaJuZfNyBA==
-length: 4841
+edSignature: 3Gj2l9+LBGjzvBaTvSjbUIYBjpG2M3pLKM91WZREL6fiQXi33P9DVd14Vh93HbxFh07KgkyNPuqA12vbjnr4AA==
+length: 5119
 -->
