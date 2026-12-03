@@ -16,6 +16,7 @@ struct DockToolsLayoutCanvas: View {
     @State private var shownMembers: [UUID: UUID] = [:]
     @State private var overShelf = false
     @State private var overRemoval = false
+    @Namespace private var shelfViewport
     private let unit: CGFloat = 43
     private let gap: CGFloat = 5
 
@@ -60,10 +61,13 @@ struct DockToolsLayoutCanvas: View {
                         return true
                     } isTargeted: { overShelf = $0 && isEditing }
                     .padding(.horizontal, 8)
+                    .modifier(ToolsPageTransitionPreview(style: pageTransition, viewport: shelfViewport,
+                                                         viewportWidth: proxy.size.width, height: 58))
                 }
+                .coordinateSpace(name: shelfViewport)
                 .scrollBounceBehavior(.basedOnSize)
-                .modifier(ToolsPageTransitionPreview(style: pageTransition, height: proxy.size.height))
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(overShelf ? Color.accentColor : Color.secondary.opacity(0.24), lineWidth: overShelf ? 2 : 0.5)
                     .allowsHitTesting(false))

@@ -27,15 +27,15 @@ struct InteractionSettingsView: View {
             Divider()
             SettingsSwitchRow(
                 title: localize("最大化窗口时隐藏 Dock", "Hide the Dock for maximized windows"),
-                detail: localize("即使关闭上方的自动隐藏，窗口铺满工作区时也会收起。使用分组、预览或菜单时保持显示。",
-                                 "Hide when a window fills the work area, even if auto-hide is off. The Dock stays visible while you use a group, preview, or menu."),
+                detail: localize("窗口最大化或多个窗口平铺占满一块屏幕时，收起该屏的 Dock。移到边缘可唤出。",
+                                 "Hide this display’s Dock when a maximized window or tiled windows fill its work area. Move to the edge to reveal it."),
                 symbol: "rectangle.expand.vertical", isOn: binding(\.autoHideWhenMaximized))
                 .disabled(store.configuration.autoHideDock)
             Divider()
             SettingsSwitchRow(
                 title: localize("悬停显示窗口预览", "Show window previews on hover"),
-                detail: localize("点缩略图切换窗口，点 × 关闭对应窗口。未保存内容由原应用确认。",
-                                 "Click a thumbnail to switch windows. Use × to close a window. The app confirms unsaved changes."),
+                detail: localize("点击带边框的预览可切换到该窗口，点 × 可关闭。未保存内容由原应用确认。",
+                                 "Click the highlighted preview to bring that window forward. Use × to close it. The app confirms unsaved changes."),
                 symbol: "macwindow.on.rectangle", isOn: binding(\.showPreviews))
                 .help(localize("仅显示取得有效截图的窗口。可关闭的窗口显示 ×。",
                                "Only windows with valid thumbnails appear. Windows that support closing show ×."))

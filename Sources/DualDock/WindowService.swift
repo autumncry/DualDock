@@ -15,9 +15,10 @@ struct WindowPreview: Identifiable {
     let processLaunchDate: Date?
     let applicationPath: String?
     var canClose: Bool
+    let windowLayer: Int
 
     init(windowID: UInt32, pid: pid_t, title: String, image: NSImage?, frame: CGRect,
-         identityTitle: String? = nil, processLaunchDate: Date? = nil, applicationPath: String? = nil, canClose: Bool = false) {
+         identityTitle: String? = nil, processLaunchDate: Date? = nil, applicationPath: String? = nil, canClose: Bool = false, windowLayer: Int = 0) {
         self.windowID = windowID
         self.pid = pid
         self.title = title
@@ -27,6 +28,21 @@ struct WindowPreview: Identifiable {
         self.processLaunchDate = processLaunchDate
         self.applicationPath = applicationPath
         self.canClose = canClose
+        self.windowLayer = windowLayer
+    }
+}
+
+enum WindowPreviewContent {
+    case thumbnails([WindowPreview])
+    /// Only retained images remain. Open the app without claiming to select
+    /// the old window whose image WindowServer can still capture.
+    case reopenApplication
+    case noOpenWindows
+    case unavailable
+
+    var items: [WindowPreview] {
+        if case .thumbnails(let items) = self { return items }
+        return []
     }
 }
 
@@ -72,12 +88,17 @@ final class WindowService {
     }()
 
     func previews(for app: AppReference) async -> [WindowPreview] {
-        guard CGPreflightScreenCaptureAccess(), !Task.isCancelled else { return [] }
+        await previewContent(for: app).items
+    }
+
+    func previewContent(for app: AppReference) async -> WindowPreviewContent {
+        guard CGPreflightScreenCaptureAccess(), !Task.isCancelled else { return .unavailable }
         let running = NSWorkspace.shared.runningApplications.filter {
-            $0.bundleIdentifier == app.id || $0.bundleURL?.standardizedFileURL.path == URL(fileURLWithPath: app.path).standardizedFileURL.path
+            $0.bundleIdentifier == app.id || (app.id == app.path &&
+                $0.bundleURL?.standardizedFileURL.path == URL(fileURLWithPath: app.path).standardizedFileURL.path)
         }
         let processIDs = Set(running.map(\.processIdentifier))
-        guard !processIDs.isEmpty else { return [] }
+        guard !processIDs.isEmpty else { return .unavailable }
         let applicationNames = Set([app.name] + running.flatMap { application -> [String] in
             var names = application.localizedName.map { [$0] } ?? []
             if let url = application.bundleURL, let bundle = Bundle(url: url) {
@@ -92,48 +113,69 @@ final class WindowService {
         do {
             content = try await currentContent()
         } catch {
-            return []
+            return .unavailable
         }
-        guard !Task.isCancelled else { return [] }
-        let accessibility = accessibleWindows(processIDs: processIDs)
+        guard !Task.isCancelled else { return .unavailable }
+        let accessibility = accessibleWindows(processIDs: processIDs, shareable: content.windows)
         let now = ProcessInfo.processInfo.systemUptime
         failedReopens = failedReopens.filter { now - $0.value.time < 30 }
         var seenWindowIDs: Set<CGWindowID> = []
         let windows = content.windows.filter { window in
             guard let owner = window.owningApplication else { return false }
-            return processIDs.contains(owner.processID) && window.windowLayer == 0
+            return processIDs.contains(owner.processID) && (window.windowLayer == 0 || accessibility.primaryPanels[owner.processID] == window.windowID)
                 && window.frame.width >= 80 && window.frame.height >= 50
                 && !(accessibility.companionOverlayIDs[owner.processID]?.contains(window.windowID) ?? false)
                 && PreviewWindowPolicy.shouldInclude(
                     isOnScreen: window.isOnScreen,
                     title: window.title,
-                    hasAccessibleWindow: accessibility.knownWindowIDs[owner.processID].map { $0.contains(window.windowID) }
+                    hasAccessibleWindow: accessibility.listedWindow(window.windowID, pid: owner.processID)
                 )
                 && seenWindowIDs.insert(window.windowID).inserted
         }.sorted { left, right in
             if left.isOnScreen != right.isOnScreen { return left.isOnScreen }
             return left.windowID < right.windowID
         }
+        let surfaces = content.windows.filter { window in
+            window.owningApplication.map { processIDs.contains($0.processID) } == true
+                && window.frame.width >= 80 && window.frame.height >= 50
+        }
+        // Some apps retain an untitled backing surface after the last window
+        // closes. A hidden or minimized window that still belongs to a Space
+        // must not be mistaken for that detached surface.
+        if surfaces.allSatisfy({ !$0.isOnScreen && !$0.isActive && ($0.title ?? "").isEmpty
+                                && native.assignedSpaces(for: $0.windowID)?.isEmpty == true }) {
+            let detached = Set(surfaces.map(\.windowID))
+            let empty = await Task.detached(priority: .utility) {
+                Self.confirmsNoOpenWindows(processIDs, detached: detached)
+            }.value
+            if empty && !Task.isCancelled && running.allSatisfy({ !$0.isTerminated }) { return .noOpenWindows }
+        }
+        guard !windows.isEmpty, !Task.isCancelled else { return .unavailable }
         let shellCandidates = Set(windows.filter { window in
             guard let owner = window.owningApplication else { return false }
             return PreviewWindowPolicy.isBackgroundShellCandidate(
                 isOnScreen: window.isOnScreen, isActive: window.isActive, title: window.title,
                 applicationNames: applicationNames,
-                hasAccessibleWindow: accessibility.knownWindowIDs[owner.processID].map { $0.contains(window.windowID) })
+                hasAccessibleWindow: accessibility.listedWindow(window.windowID, pid: owner.processID))
         }.map(\.windowID))
+        let emptyInventoryCandidates = windows.filter { window in
+            guard let pid = window.owningApplication?.processID else { return false }
+            return !window.isOnScreen && !window.isActive && accessibility.knownWindowIDs[pid]?.isEmpty == true
+        }
+        let inspectImage = shellCandidates.union(emptyInventoryCandidates.map(\.windowID))
 
         // Capture at most three windows at once. Only fresh, visible image
         // content can become a preview; failed captures never reuse old cards.
         var snapshots: [UInt32: CGImage] = [:]
         var flatShellIDs: Set<UInt32> = []
         for offset in stride(from: 0, to: windows.count, by: 3) {
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return .unavailable }
             let batch = Array(windows[offset..<min(offset + 3, windows.count)])
             let captured = await withTaskGroup(of: (UInt32, CGImage?, Bool).self) { group in
                 for window in batch {
                     group.addTask {
                         let image = await Self.capture(window)
-                        let flatShell = shellCandidates.contains(window.windowID)
+                        let flatShell = inspectImage.contains(window.windowID)
                             && PreviewImagePolicy.isUniformWindowShell(image)
                         return (window.windowID, image, flatShell)
                     }
@@ -150,18 +192,33 @@ final class WindowService {
             }
         }
         guard !Task.isCancelled, !snapshots.isEmpty,
-              let latestContent = try? await currentContent(), !Task.isCancelled else { return [] }
+              let latestContent = try? await currentContent(), !Task.isCancelled else { return .unavailable }
         let liveProcessIDs = Set(running.filter { !$0.isTerminated }.map(\.processIdentifier))
-        let currentWindowIDs = Set(latestContent.windows.compactMap { window -> CGWindowID? in
-            guard let owner = window.owningApplication, liveProcessIDs.contains(owner.processID) else { return nil }
+        let currentWindows = latestContent.windows.filter { window in
+            window.owningApplication.map { liveProcessIDs.contains($0.processID) } == true
+        }
+        let currentWindowIDs = Set(currentWindows.map(\.windowID))
+        let needsRecheck = currentWindows.contains { window in
+            guard !window.isOnScreen, !window.isActive, snapshots[window.windowID] != nil,
+                  let pid = window.owningApplication?.processID else { return false }
+            return accessibility.knownWindowIDs[pid]?.contains(window.windowID) == false
+        }
+        let latestAX = needsRecheck ? accessibleWindows(processIDs: liveProcessIDs, shareable: currentWindows) : accessibility
+        let currentSpaces = needsRecheck ? native.currentSpaceIDs() : nil
+        let retainedIDs = Set(currentWindows.compactMap { window -> CGWindowID? in
+            guard let owner = window.owningApplication, window.frame.width >= 80, window.frame.height >= 50,
+                  let process = running.first(where: { $0.processIdentifier == owner.processID }),
+                  isRetained(window, owner: process, knownIDs: latestAX.knownWindowIDs[owner.processID],
+                             currentSpaces: currentSpaces) else { return nil }
             return window.windowID
         })
         let confirmedShellIDs = Set(latestContent.windows.compactMap { window -> CGWindowID? in
-            guard flatShellIDs.contains(window.windowID), let owner = window.owningApplication,
+            guard flatShellIDs.contains(window.windowID), shellCandidates.contains(window.windowID),
+                  let owner = window.owningApplication,
                   PreviewWindowPolicy.isBackgroundShellCandidate(
                     isOnScreen: window.isOnScreen, isActive: window.isActive, title: window.title,
                     applicationNames: applicationNames,
-                    hasAccessibleWindow: accessibility.knownWindowIDs[owner.processID].map { $0.contains(window.windowID) })
+                    hasAccessibleWindow: latestAX.listedWindow(window.windowID, pid: owner.processID))
             else { return nil }
             return window.windowID
         })
@@ -171,8 +228,8 @@ final class WindowService {
             currentWindowIDs: currentWindowIDs
         )
         let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.windowID, $0) })
-        return selectedIDs.compactMap { id -> WindowPreview? in
-            guard let window = windowsByID[id], let owner = window.owningApplication,
+        let previews = selectedIDs.compactMap { id -> WindowPreview? in
+            guard !retainedIDs.contains(id), let window = windowsByID[id], let owner = window.owningApplication,
                   let image = snapshots[id] else { return nil }
             let title = window.title?.trimmingCharacters(in: .whitespacesAndNewlines)
             let process = running.first { $0.processIdentifier == owner.processID }
@@ -183,10 +240,10 @@ final class WindowService {
                 image: NSImage(cgImage: image, size: .zero),
                 frame: window.frame,
                 identityTitle: title,
-                processLaunchDate: process?.launchDate,
-                applicationPath: process?.bundleURL?.standardizedFileURL.path
+                processLaunchDate: process?.dockProcessStart,
+                applicationPath: process?.bundleURL?.standardizedFileURL.path, windowLayer: window.windowLayer
             )
-            let inventory = accessibility.targets[owner.processID]
+            let inventory = latestAX.targets[owner.processID]
             let match = inventory.flatMap { resolvedTarget(preview, in: $0) }
             if let match, case .available = closeControl(of: match.element) { preview.canClose = true }
             if let failed = failedReopens[id] {
@@ -203,6 +260,55 @@ final class WindowService {
             }
             return preview
         }
+        if !previews.isEmpty { return .thumbnails(previews) }
+        // A fresh app-level reopen may create a different window ID. Offer
+        // that action explicitly only for an unambiguous standalone app when
+        // no actual window could be individually selected.
+        if running.count == 1, let process = running.first, !process.isTerminated,
+           process.activationPolicy == .regular, latestAX.knownWindowIDs[process.processIdentifier]?.isEmpty == true,
+           !ApplicationActivationService.isEmbedded(URL(fileURLWithPath: app.path)),
+           selectedIDs.contains(where: { retainedIDs.contains($0) && inspectImage.contains($0) && !flatShellIDs.contains($0) }),
+           currentWindows.filter({ $0.windowLayer == 0 && $0.frame.width >= 80 && $0.frame.height >= 50 })
+            .allSatisfy({ retainedIDs.contains($0.windowID) }) {
+            return .reopenApplication
+        }
+        return .unavailable
+    }
+
+    private func isRetained(_ window: SCWindow, owner: NSRunningApplication,
+                            knownIDs: Set<CGWindowID>?, currentSpaces: Set<UInt64>?) -> Bool {
+        guard !window.isOnScreen, !window.isActive, !owner.isHidden,
+              knownIDs?.contains(window.windowID) == false, currentSpaces != nil else { return false }
+        let spaces = native.assignedSpaces(for: window.windowID).map { Set($0.map(\.uint64Value)) }
+        return PreviewWindowPolicy.isRetainedSurface(isOnScreen: window.isOnScreen, isActive: window.isActive,
+            appIsHidden: owner.isHidden, hasAccessibleWindow: false, assignedSpaces: spaces, currentSpaces: currentSpaces)
+    }
+
+    nonisolated private static func confirmsNoOpenWindows(_ owners: Set<pid_t>, detached: Set<CGWindowID>) -> Bool {
+        guard !owners.isEmpty, AXIsProcessTrusted(),
+              let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        guard !rows.contains(where: { row in
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owners.contains(pid) else { return false }
+            guard let bounds = row[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return true }
+            guard rect.width >= 80 && rect.height >= 50 else { return false }
+            let detachedID = (row[kCGWindowNumber as String] as? NSNumber).map { detached.contains($0.uint32Value) } ?? false
+            return !detachedID || row[kCGWindowIsOnscreen as String] as? Bool == true
+                || !(row[kCGWindowName as String] as? String ?? "").isEmpty
+        }) else { return false }
+        for pid in owners {
+            let owner = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(owner, 0.12)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(owner, kAXWindowsAttribute as CFString, &value) == .success,
+                  let list = value as? [AXUIElement], list.isEmpty else { return false }
+            for key in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+                value = nil
+                let status = AXUIElementCopyAttributeValue(owner, key as CFString, &value)
+                guard status == .noValue || status == .attributeUnsupported || (status == .success && value == nil) else { return false }
+            }
+        }
+        return true
     }
 
     @discardableResult
@@ -210,11 +316,17 @@ final class WindowService {
         guard !Task.isCancelled, let app = liveApplication(for: item, expected: expectedApp),
               sourceWindowExists(item) else { return false }
         var reopenOrderedOut = true
+        var restoredWindow = false
         let application = AXUIElementCreateApplication(item.pid)
         AXUIElementSetMessagingTimeout(application, 0.2)
         let inventory = AXIsProcessTrusted() ? targets(of: application) : nil
-        let exactMatch = inventory.flatMap { resolvedTarget(item, in: $0) }
-        let confirmedNoAXTarget = inventory != nil && exactMatch == nil
+        let exactMatch = inventory.flatMap { resolvedTarget(item, in: $0.targets) }
+        let confirmedNoAXTarget = inventory?.knownIDs?.contains(item.windowID) == false
+        if confirmedNoAXTarget, let latest = try? await currentContent(),
+           let window = latest.windows.first(where: { $0.windowID == item.windowID && $0.owningApplication?.processID == item.pid }),
+           isRetained(window, owner: app, knownIDs: inventory?.knownIDs, currentSpaces: native.currentSpaceIDs()) {
+            return false
+        }
         if let match = exactMatch {
             let target = match.element
             guard !Task.isCancelled, sourceWindowExists(item) else { return false }
@@ -223,7 +335,8 @@ final class WindowService {
                 let restore = AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                 // A native restoration can finish after the AX reply. Avoid
                 // delivering an app reopen event during that animation.
-                reopenOrderedOut = restore != .success && restore != .cannotComplete
+                restoredWindow = restore == .success || restore == .cannotComplete
+                reopenOrderedOut = !restoredWindow
             }
             _ = app.activate(options: [])
             _ = AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -233,7 +346,7 @@ final class WindowService {
         var reopened = false
         let activated = await VerifiedWindowActivation.raise(windowID: item.windowID, pid: item.pid,
             launchDate: item.processLaunchDate, applicationPath: item.applicationPath, expectedApp: expectedApp,
-            reopenOrderedOut: reopenOrderedOut, didReopen: { reopened = true })
+            reopenOrderedOut: reopenOrderedOut, didReopen: { reopened = true }, nativeTargetConfirmed: restoredWindow, targetLayer: item.windowLayer, restoredWindow: restoredWindow)
         if activated { failedReopens.removeValue(forKey: item.windowID) }
         else if reopened, !Task.isCancelled, confirmedNoAXTarget,
                 let date = item.processLaunchDate, let path = item.applicationPath {
@@ -246,10 +359,10 @@ final class WindowService {
     }
 
     private func liveApplication(for item: WindowPreview, expected: AppReference) -> NSRunningApplication? {
-        guard let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated,
+        guard let birth = item.processLaunchDate, let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated,
               WindowCloseTargetPolicy.matchesApplication(expected: expected, capturedPath: item.applicationPath,
-                capturedLaunchDate: item.processLaunchDate, liveBundleID: app.bundleIdentifier,
-                livePath: app.bundleURL?.standardizedFileURL.path, liveLaunchDate: app.launchDate) else { return nil }
+                capturedLaunchDate: birth, liveBundleID: app.bundleIdentifier,
+                livePath: app.bundleURL?.standardizedFileURL.path, liveLaunchDate: app.dockProcessStart) else { return nil }
         return app
     }
 
@@ -262,7 +375,7 @@ final class WindowService {
         let application = AXUIElementCreateApplication(item.pid)
         AXUIElementSetMessagingTimeout(application, 0.2)
         guard let inventory = targets(of: application) else { return .failed }
-        guard let match = resolvedTarget(item, in: inventory) else { return .notFound }
+        guard let match = resolvedTarget(item, in: inventory.targets) else { return .notFound }
         let closeButton: AXUIElement
         switch closeControl(of: match.element) {
         case .unavailable: return .unsupported
@@ -312,29 +425,52 @@ final class WindowService {
         let candidate: WindowCloseTargetPolicy.Candidate
     }
 
+    private struct AXInventory {
+        var targets: [AXTarget]
+        /// Nil if any lookup was incomplete. An explicitly empty set is a
+        /// positive answer only after reading AXWindows, main and focused.
+        var knownIDs: Set<CGWindowID>?
+    }
+
     /// A screenshot provider may expose windows which the app does not expose
     /// through Accessibility. Only real window elements can receive an action.
-    private func targets(of application: AXUIElement) -> [AXTarget]? {
+    private func targets(of application: AXUIElement) -> AXInventory? {
         var value: CFTypeRef?
         let query = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
         guard query == .success, var elements = value as? [AXUIElement] else { return nil }
+        var complete = true
         for key in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-            guard let extra = axValue(application, key as CFString),
-                  CFGetTypeID(extra) == AXUIElementGetTypeID() else { continue }
+            var extra: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(application, key as CFString, &extra)
+            if status == .noValue || status == .attributeUnsupported || (status == .success && extra == nil) { continue }
+            guard status == .success, let extra, CFGetTypeID(extra) == AXUIElementGetTypeID() else {
+                complete = false
+                continue
+            }
             let element = unsafeBitCast(extra, to: AXUIElement.self)
             if !elements.contains(where: { CFEqual($0, element) }) { elements.append(element) }
         }
         let identified = elements.compactMap { element -> (AXUIElement, CGWindowID?)? in
             AXUIElementSetMessagingTimeout(element, 0.15)
-            guard axValue(element, kAXRoleAttribute as CFString) as? String == kAXWindowRole as String else { return nil }
-            return (element, native.windowID(for: element))
+            guard let role = axValue(element, kAXRoleAttribute as CFString) as? String else {
+                complete = false
+                return nil
+            }
+            guard role == kAXWindowRole as String else {
+                complete = false
+                return nil
+            }
+            let id = native.windowID(for: element)
+            if id == nil { complete = false }
+            return (element, id)
         }
         let needsFallback = identified.allSatisfy { $0.1 == nil }
-        return identified.map { element, id in
+        let targets = identified.map { element, id in
             AXTarget(element: element, candidate: .init(windowID: id,
                 title: needsFallback ? axValue(element, kAXTitleAttribute as CFString) as? String : nil,
                 frame: needsFallback ? WindowCompanionInspector.frame(element) : nil))
         }
+        return AXInventory(targets: targets, knownIDs: complete ? Set(identified.compactMap { $0.1 }) : nil)
     }
 
     private func resolvedTarget(_ item: WindowPreview, in targets: [AXTarget])
@@ -351,7 +487,7 @@ final class WindowService {
     }
 
     private func sourceWindowExists(_ item: WindowPreview) -> Bool {
-        VerifiedWindowActivation.sourceRow(windowID: item.windowID, pid: item.pid) != nil
+        VerifiedWindowActivation.sourceRow(windowID: item.windowID, pid: item.pid, layer: item.windowLayer) != nil
     }
 
     private func fallbackSourceIsUnique(_ item: WindowPreview) -> Bool {
@@ -410,27 +546,37 @@ final class WindowService {
         var targets: [pid_t: [AXTarget]] = [:]
         var knownWindowIDs: [pid_t: Set<CGWindowID>] = [:]
         var companionOverlayIDs: [pid_t: Set<CGWindowID>] = [:]
+        var primaryPanels: [pid_t: CGWindowID] = [:]
+
+        /// An empty AX list doesn't rule out an untitled window on another
+        /// Space. Keep it at discovery time; evaluate its Space after capture.
+        func listedWindow(_ id: CGWindowID, pid: pid_t) -> Bool? {
+            guard let ids = knownWindowIDs[pid], !ids.isEmpty else { return nil }
+            return ids.contains(id)
+        }
     }
 
-    private func accessibleWindows(processIDs: Set<pid_t>) -> AccessibleWindows {
+    private func accessibleWindows(processIDs: Set<pid_t>, shareable: [SCWindow]) -> AccessibleWindows {
         var result = AccessibleWindows()
         guard AXIsProcessTrusted() else { return result }
         for pid in processIDs {
             let application = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(application, 0.2)
             guard let inventory = targets(of: application) else { continue }
-            result.targets[pid] = inventory
-            let identified = inventory.compactMap { target in
+            result.targets[pid] = inventory.targets
+            result.knownWindowIDs[pid] = inventory.knownIDs
+            let identified = inventory.targets.compactMap { target in
                 target.candidate.windowID.map { ($0, target.element) }
-            }
-            // Empty or incomplete AX results do not establish reliable absence.
-            // A nonempty fully identified list can qualify a hidden generic
-            // window for the separate, conservative flat-shell image check.
-            if !identified.isEmpty, identified.count == inventory.count {
-                result.knownWindowIDs[pid] = Set(identified.map { $0.0 })
             }
 
             result.companionOverlayIDs[pid] = Set(WindowCompanionInspector.byTarget(in: identified).values.joined())
+            let own = shareable.filter { $0.owningApplication?.processID == pid && $0.frame.width >= 80 && $0.frame.height >= 50 }
+            let panels = Set(own.filter { $0.windowLayer == WindowCompanionInspector.primaryPanelLevel }.map(\.windowID))
+            if !panels.isEmpty {
+                let documents = Set(own.filter { $0.windowLayer == 0 }.map(\.windowID))
+                result.primaryPanels[pid] = WindowCompanionInspector.primaryPanelID(
+                    in: inventory.targets.map(\.element), of: application, pid: pid, panels: panels, documents: documents)
+            }
         }
         return result
     }
@@ -504,15 +650,22 @@ private final class NativeWindowAPI {
         if let processHandle { dlclose(processHandle) }
     }
 
+    func assignedSpaces(for windowID: CGWindowID) -> [NSNumber]? {
+        guard let connectionID, let copyWindowSpaces else { return nil }
+        return copyWindowSpaces(connectionID(), 7, [NSNumber(value: windowID)] as CFArray)?.takeRetainedValue() as? [NSNumber]
+    }
+
     func isOnCurrentSpace(_ windowID: CGWindowID) -> Bool {
-        guard let connectionID, let copyWindowSpaces, let copyDisplaySpaces else { return false }
-        let connection = connectionID()
-        guard let spaces = copyWindowSpaces(connection, 7, [NSNumber(value: windowID)] as CFArray)?
-            .takeRetainedValue() as? [NSNumber],
-              let displays = copyDisplaySpaces(connection)?.takeRetainedValue() as? [[String:Any]]
-        else { return false }
-        let active = Set(displays.compactMap { ($0["Current Space"] as? [String:Any]).flatMap(Self.spaceID) })
+        guard let spaces = assignedSpaces(for: windowID), let active = currentSpaceIDs() else { return false }
         return spaces.contains { active.contains($0.uint64Value) }
+    }
+
+    func currentSpaceIDs() -> Set<UInt64>? {
+        guard let connectionID, let copyDisplaySpaces,
+              let displays = copyDisplaySpaces(connectionID())?.takeRetainedValue() as? [[String:Any]]
+        else { return nil }
+        let active = displays.compactMap { ($0["Current Space"] as? [String:Any]).flatMap(Self.spaceID) }
+        return !active.isEmpty && active.count == displays.count ? Set(active) : nil
     }
 
     func windowID(for element: AXUIElement) -> CGWindowID? {

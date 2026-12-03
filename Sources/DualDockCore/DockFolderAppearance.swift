@@ -5,7 +5,7 @@ public enum DockFolderStyle: String, Codable, CaseIterable, Sendable {
 }
 
 /// sRGB components stored independently of the background's opacity.
-public struct DockFolderColor: Codable, Equatable, Sendable {
+public struct DockRGBColor: Codable, Equatable, Sendable {
     public let red: Double
     public let green: Double
     public let blue: Double
@@ -23,6 +23,8 @@ public struct DockFolderColor: Codable, Equatable, Sendable {
                       blue: fields.decode(Double.self, forKey: .blue))
     }
 }
+
+public typealias DockFolderColor = DockRGBColor
 
 public struct DockFolderAppearance: Codable, Equatable, Sendable {
     public var style: DockFolderStyle

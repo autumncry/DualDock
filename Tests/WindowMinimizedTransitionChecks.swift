@@ -63,6 +63,15 @@ struct WindowMinimizedTransitionChecks {
              kCGWindowBounds as String: frame.dictionaryRepresentation]
         }
         let target = row(310, 40)
+        let mainExecutable = URL(fileURLWithPath: "/Applications/Example.app/Contents/MacOS/Example")
+        let helper = mainExecutable.deletingLastPathComponent().appendingPathComponent("player")
+        func worker(_ executable: URL?, regular: Bool = false, id: String? = nil) -> Bool {
+            VerifiedWindowActivation.isIncidentalWorker(regular: regular, bundleID: id, ownerID: "com.example.app",
+                executable: executable, ownerExecutable: mainExecutable)
+        }
+        check(worker(helper), "A background worker reported at the app's bundle URL blocked reopen")
+        check(!worker(mainExecutable) && !worker(helper, regular: true) && !worker(nil)
+              && !worker(helper, id: "com.example.app"), "A second or unresolved app instance was ignored")
         let covering = row(312, 50)
         let sibling = row(311, 40)
         let separateDisplay = row(313, 50, targetFrame.offsetBy(dx: 2000, dy: 0))
@@ -109,6 +118,16 @@ struct WindowMinimizedTransitionChecks {
               "A genuine second document was hidden from single-document recovery")
 
         let knownLayers: [CGWindowID: Int] = [69: 0, 113: 3, 115: 0]
+        let panelLevel = WindowCompanionInspector.primaryPanelLevel
+        let raisedPanel = row(310, 40, layer: panelLevel)
+        check(!exposed([raisedPanel]),
+              "A normal window's identity cannot be silently reused by a floating panel")
+        check(VerifiedWindowActivation.isExposed(windowID: 310, pid: 40, in: [raisedPanel], targetLayer: panelLevel),
+              "An independently verified primary panel should be exposable at its actual level")
+        check(!VerifiedWindowActivation.isExposed(windowID: 310, pid: 40, in: [row(320, 50, layer: panelLevel), raisedPanel], targetLayer: panelLevel),
+              "An overlapping window at the same panel level still obscures the target")
+        check(!VerifiedWindowActivation.isExposed(windowID: 310, pid: 40, in: [target], targetLayer: panelLevel),
+              "Checking the panel's former level cannot verify a restore across levels")
         check(!WindowInteractionBackend.eligibleContentWindow(id: 113, knownLayers: knownLayers),
               "A floating AXStandardWindow displaced the app's ordered-out content")
         check(WindowInteractionBackend.eligibleContentWindow(id: 69, knownLayers: knownLayers),

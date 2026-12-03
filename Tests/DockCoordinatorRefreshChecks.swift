@@ -304,6 +304,8 @@ struct DockCoordinatorRefreshChecks {
         playback.stop()
         try DisplayCoordinator.checkLifecycleNotifications(directory: directory.appendingPathComponent("lifecycle-notifications"), check: check)
         try DisplayCoordinator.checkGroupPointerLifecycle(in: directory.appendingPathComponent("group-pointer"), check: check)
+        DisplayCoordinator.checkPopupMotion(check: check)
+        try DisplayCoordinator.checkPreviewHandoff(in: directory.appendingPathComponent("preview-handoff"), check: check)
         try checkShelfPaging(directory: directory.appendingPathComponent("shelf-pages"), check: check)
         print("Coordinator refresh: \(checks) checks, \(failures.count) failures")
         failures.prefix(12).forEach { print("FAIL: \($0)") }
@@ -582,6 +584,156 @@ private extension DisplayCoordinator {
         visibilitySnapshot.fullscreen.contains(screenID)
     }
 
+    @MainActor static func checkPreviewHandoff(in directory: URL, check: (Bool, String) -> Void) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let apps = ["Notes", "Calendar", "Music"].map {
+            AppReference(id: "handoff." + $0, name: $0, path: "/System/Applications/" + $0 + ".app")
+        }
+        var cfg = DockConfiguration()
+        cfg.entries = []
+        cfg.hideSystemDock = false
+        cfg.showBadges = false
+        cfg.showPreviews = true
+        try JSONEncoder().encode(cfg).write(to: directory.appendingPathComponent("configuration.json"))
+        let store = AppStore(directory: directory, runningAppsProvider: { apps },
+                             permissionsProvider: { (false, false) }, managesSystemDock: false)
+        var point = CGPoint.zero
+        var activations: [CGWindowID] = []
+        var captures: [String] = []
+        let items = (1...3).map { n in
+            WindowPreview(windowID: UInt32(n), pid: 0, title: String(n), image: NSImage(size: .init(width: 80, height: 60)), frame: .zero)
+        }
+        var freshContent = WindowPreviewContent.thumbnails(items)
+        var activationSucceeds = true
+        var opens: [String] = []
+        let c = DisplayCoordinator(store: store, presentsPanels: false,
+            applicationActions: .init(launch: { opens.append($0.id) }, cancelRecovery: {}),
+            pointer: { point },
+            previewActions: .init(capture: { app in captures.append(app.id); return freshContent },
+                                  activate: { item, _ in activations.append(item.windowID); return activationSucceeds }))
+        defer { c.stop(); store.stopBackgroundServices() }
+        c.visibility?.stop()
+        c.visibility = nil
+        guard let dock = c.docks.values.first else { check(false, "Missing screen in preview replay"); return }
+        dock.panel.alphaValue = 0
+        dock.panel.orderBack(nil)
+        func wait(_ seconds: TimeInterval, for condition: () -> Bool) {
+            let deadline = Date(timeIntervalSinceNow: seconds)
+            while !condition(), deadline.timeIntervalSinceNow > 0 {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+            }
+        }
+        for edge in DockEdge.allCases {
+            store.setEdge(edge, for: dock.displayID)
+            c.refreshDisplays()
+            guard let source = dock.strip.tiles.first(where: { $0.entry.apps.first?.id == apps[1].id }),
+                  let adjacent = dock.strip.tiles.first(where: { $0.entry.apps.first?.id == apps[0].id }) else {
+                check(false, "Missing active-only tiles"); return
+            }
+            let anchor = c.tileRect(source)
+            point = CGPoint(x: anchor.midX, y: anchor.midY)
+            c.previewSource = source
+            c.showPreview(.thumbnails(items), app: apps[1], anchor: anchor, sourceRect: c.interactionRect(source), screen: dock.screen, edge: edge)
+            guard let panel = c.previewPanel else { check(false, "Missing three-window preview"); return }
+            panel.alphaValue = 0
+            panel.orderBack(nil)
+            // A fast diagonal crosses the next tracking tile before reaching the strip.
+            let neighbour = c.interactionRect(adjacent)
+            point = CGPoint(x: neighbour.midX, y: neighbour.midY)
+            source.onHover?(false)
+            adjacent.onHover?(true)
+            check(c.previewPanel === panel, "Crossing an adjacent icon immediately closed the preview on " + edge.rawValue)
+            adjacent.onHover?(false)
+            for x in [panel.frame.minX + 20, panel.frame.maxX - 20] {
+                point = CGPoint(x: x, y: panel.frame.midY)
+                c.tick(pointer: point, now: 1)
+                c.tick(pointer: point, now: 3)
+                check(c.previewPanel === panel, "A far thumbnail lost its original preview on " + edge.rawValue)
+            }
+            c.refreshDisplays()
+            check(c.previewPanel === panel, "Rebuilding the running row retired the occupied preview on " + edge.rawValue)
+            if let newSource = dock.strip.tiles.first(where: { $0.entry.apps.first?.id == apps[1].id }) {
+                let rect = c.interactionRect(newSource)
+                point = .init(x: rect.midX, y: rect.midY)
+                newSource.onHover?(true)
+                check(c.previewPanel === panel, "Returning to the same source destroyed its own preview")
+            }
+            point = CGPoint(x: panel.frame.maxX + 300, y: panel.frame.maxY + 300)
+            c.tick(pointer: point, now: 4)
+            c.tick(pointer: point, now: 5)
+            check(c.previewPanel == nil, "Leaving the preview did not close it")
+            c.dismissPopups()
+        }
+
+        // Run the actual dwell, capture and NSButton action. This also checks
+        // that retiring one preview cannot cancel a neighbour's pending dwell.
+        for index in [1, 0] {
+            let tile = dock.strip.tiles[index]
+            let rect = c.interactionRect(tile)
+            point = .init(x: rect.midX, y: rect.midY)
+            tile.onHover?(true)
+            if index == 0 {
+                c.tick(pointer: point, now: 10)
+                c.tick(pointer: point, now: 10.4)
+            }
+            wait(1.5) { c.displayedPreviewSource === tile && c.previewPanel != nil }
+            check(c.displayedPreviewSource === tile, "The new app's dwell or capture was cancelled while the old preview retired")
+        }
+        guard let preview = c.previewPanel, let content = preview.contentView,
+              let scroll = content.subviews.compactMap({ $0 as? NSScrollView }).first,
+              let card = scroll.documentView?.subviews.compactMap({ $0 as? WindowPreviewCardView }).last else {
+            check(false, "Missing native thumbnail button after handoff")
+            return
+        }
+        check(captures == [apps[1].id, apps[0].id], "Crossing a tile or returning to the source caused duplicate captures")
+        card.thumbnailButton.performClick(nil)
+        wait(0.25) { !activations.isEmpty }
+        check(activations == [3], "Clicking the last thumbnail did not select its exact window")
+        check(c.previewPanel == nil, "Successful selection did not dismiss the standalone preview")
+        let source = dock.strip.tiles[0]
+        let anchor = c.tileRect(source)
+        c.showPreview(.noOpenWindows, app: apps[0], anchor: anchor, sourceRect: c.interactionRect(source),
+                      screen: dock.screen, edge: .bottom)
+        let hint = c.previewPanel?.contentView?.subviews.compactMap { $0 as? NSTextField }
+            .first { $0.identifier?.rawValue == "DualDock.Preview.Empty" }
+        check(hint?.stringValue == L("当前没有打开的窗口", "No open windows"), "Confirmed empty inventory did not show a hint")
+        c.showPreview(.unavailable, app: apps[0], anchor: anchor, sourceRect: c.interactionRect(source),
+                      screen: dock.screen, edge: .bottom)
+        check(c.previewPanel == nil, "A failed capture incorrectly claimed there were no windows")
+        // The user closes a window after its thumbnail has appeared. Refresh
+        // the strip without guessing a replacement or forwarding a stale click.
+        activationSucceeds = false
+        freshContent = .thumbnails([items[1], items[2]])
+        func currentCards() -> [WindowPreviewCardView] {
+            let strip = c.previewPanel?.contentView?.subviews.compactMap { $0 as? NSScrollView }.first
+            return strip?.documentView?.subviews.compactMap { $0 as? WindowPreviewCardView } ?? []
+        }
+        c.showPreview(.thumbnails(items), app: apps[0], anchor: anchor, sourceRect: c.interactionRect(source),
+                      screen: dock.screen, edge: .bottom, source: source)
+        currentCards().first?.thumbnailButton.performClick(nil)
+        wait(0.5) { currentCards().count == 2 }
+        check(currentCards().map { $0.titleLabel.stringValue } == ["2", "3"], "A stale thumbnail did not refresh the remaining windows")
+        check(activations == [3, 1] && opens.isEmpty, "A stale click selected a different window or opened the app")
+
+        // When only images retained by WindowServer remain, the next click
+        // explicitly opens the app. It never claims to activate an old ID.
+        freshContent = .reopenApplication
+        let oldCard = currentCards().first
+        oldCard?.thumbnailButton.performClick(nil)
+        func reopenButton() -> NSButton? {
+            c.previewPanel?.contentView?.subviews.compactMap { $0 as? NSButton }
+                .first { $0.identifier?.rawValue == "DualDock.Preview.Reopen" }
+        }
+        wait(0.5) { reopenButton() != nil }
+        check(reopenButton()?.title == L("打开 \(apps[0].name)", "Open \(apps[0].name)") && opens.isEmpty,
+              "Missing explicit reopen action for retained images")
+        oldCard?.thumbnailButton.performClick(nil)
+        check(activations == [3, 1, 2], "A retired preview still accepted a selection")
+        reopenButton()?.performClick(nil)
+        check(opens == [apps[0].id] && c.previewPanel == nil, "Reopen action did not open just the selected app")
+        print("Verified three-thumbnail diagonal handoff, rebuild, re-entry and genuine exit on all four edges")
+    }
+
     @MainActor static func checkGroupPointerLifecycle(in directory: URL, check: (Bool, String) -> Void) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let first = AppReference(id: "group.pointer.member", name: "Member", path: "/System/Applications/Notes.app")
@@ -667,7 +819,7 @@ private extension DisplayCoordinator {
         let memberRect = coordinator.interactionRect(member)
         let preview = WindowPreview(windowID: 42, pid: 0, title: "Fixture", image: NSImage(size: NSSize(width: 50, height: 50)), frame: memberRect)
         coordinator.previewSource = member
-        coordinator.showPreview([preview], app: first, anchor: coordinator.tileRect(member), sourceRect: memberRect,
+        coordinator.showPreview(.thumbnails([preview]), app: first, anchor: coordinator.tileRect(member), sourceRect: memberRect,
                                 screen: dock.screen, edge: .bottom)
         guard let previewWindow = coordinator.previewPanel else {
             check(false, "Fixture failed to open the group member preview")
@@ -712,6 +864,37 @@ private extension DisplayCoordinator {
               "Clicking another group did not switch directly to its members")
         coordinator.dismissPopups()
         print("Verified member mouse-up activation, source corridor, per-screen auto-hide, re-entry, sustained exit and group toggles")
+    }
+
+    @MainActor static func checkPopupMotion(check: (Bool, String) -> Void) {
+        let left = NSScreen.screens.map(\.frame.minX).min() ?? 0
+        let frame = CGRect(x: left - 1200, y: 100, width: 240, height: 130)
+        let anchor = CGRect(x: frame.midX - 22, y: frame.minY - 53, width: 44, height: 44)
+        func panel() -> DockPanel {
+            let window = DockPanel()
+            window.contentView = NSView(frame: CGRect(origin: .zero, size: frame.size))
+            window.setFrame(frame, display: false)
+            return window
+        }
+        let animator = DockPopupMotion()
+        let first = panel(), second = panel()
+        defer { animator.finish(); first.close(); second.close() }
+        animator.open(first, from: anchor)
+        check(first.frame == frame, "Opening a popup moved its hit target")
+        let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animated {
+            let motion = first.contentView?.layer?.animation(forKey: "dualdock.popup.transform") as? CABasicAnimation
+            check(motion?.duration == 0.22 && (motion?.fromValue as? NSValue)?.caTransform3DValue.m11 ?? 1 < 1,
+                  "Popup did not expand from its source")
+        }
+        animator.close(first, to: anchor, screen: 0, animated: true)
+        check(first.ignoresMouseEvents, "An outgoing popup intercepted a click")
+        animator.open(second, from: anchor)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.32))
+        check(!first.isVisible && second.isVisible, "Old completion retired a replacement popup or leaked its own panel")
+        animator.close(second, to: anchor, screen: 0, animated: true)
+        animator.finish(on: 0)
+        check(!second.isVisible, "Hiding a display left a departing popup visible")
     }
 
     func ensureTwoBadgeTestRows() {

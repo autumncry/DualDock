@@ -2,6 +2,13 @@ import AppKit
 import QuartzCore
 import DualDockCore
 
+extension DockIndicatorAppearance {
+    var fillColor: NSColor {
+        guard let color else { return .labelColor.withAlphaComponent(0.8) }
+        return NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
+    }
+}
+
 @MainActor
 final class DockTile: NSView, NSDraggingSource {
     let entry: DockEntry
@@ -21,6 +28,8 @@ final class DockTile: NSView, NSDraggingSource {
     var onInteractionChanged: ((Bool) -> Void)?
     private var unitScale: CGFloat
     private var layoutEdge: DockEdge = .bottom
+    private var indicatorTransform: DockAxisTransform?
+    private var localIndicatorContent: CGRect?
     private var explicitIconBounds: NSRect?
     private var explicitDotBounds: NSRect?
     private var explicitContentBounds: NSRect?
@@ -116,10 +125,11 @@ final class DockTile: NSView, NSDraggingSource {
     /// transform between edges; the image, folder and badge remain upright.
     func applyGeometry(frame: NSRect, iconFrame: NSRect, dotFrame: NSRect,
                        baseIconSize: CGFloat, edge: DockEdge, contentFrame: NSRect? = nil, hitFrame: NSRect? = nil,
-                       optical: Bool = false) {
+                       optical: Bool = false, indicatorTransform: DockAxisTransform? = nil, indicatorContent: CGRect? = nil) {
         let icon = iconFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
         let dot = dotFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
         let content = (contentFrame ?? iconFrame).offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let indicatorBody = (indicatorContent ?? contentFrame ?? iconFrame).offsetBy(dx: -frame.minX, dy: -frame.minY)
         let hit = (hitFrame ?? frame).offsetBy(dx: -frame.minX, dy: -frame.minY)
         let scale = (baseIconSize.isFinite ? max(1, baseIconSize) : 48) / 48
         // A translated layer keeps the same pixels. Only local drawing geometry
@@ -132,7 +142,8 @@ final class DockTile: NSView, NSDraggingSource {
         }
         let sizeChanged = abs(self.frame.width - frame.width) >= 0.000001
             || abs(self.frame.height - frame.height) >= 0.000001
-        let changed = sizeChanged || !same(explicitIconBounds, icon) || !same(explicitDotBounds, dot)
+        let changed = sizeChanged || self.indicatorTransform != indicatorTransform || !same(localIndicatorContent, indicatorBody)
+            || !same(explicitIconBounds, icon) || !same(explicitDotBounds, dot)
             || !same(explicitContentBounds, content) || unitScale != scale || layoutEdge != edge
             || usesOpticalGeometry != optical
             || (!same(explicitHitBounds, hit) && store.badgeLabel(for: entry) != nil)
@@ -145,6 +156,8 @@ final class DockTile: NSView, NSDraggingSource {
         usesOpticalGeometry = optical
         unitScale = scale
         layoutEdge = edge
+        self.indicatorTransform = indicatorTransform
+        localIndicatorContent = indicatorBody
         if changed {
             if composited { updateCompositedGeometry() }
             else { needsDisplay = true }
@@ -163,8 +176,20 @@ final class DockTile: NSView, NSDraggingSource {
     }
 
     var runningIndicatorBounds: NSRect {
-        explicitDotBounds ?? NSRect(x: bounds.midX - 2 * unitScale, y: 2 * unitScale,
-                                     width: 4 * unitScale, height: 4 * unitScale)
+        let standard = explicitDotBounds ?? NSRect(x: bounds.midX - 2 * unitScale, y: 2 * unitScale,
+                                                   width: 4 * unitScale, height: 4 * unitScale)
+        let appearance = store.configuration.runningIndicator
+        if appearance.usesSystemGeometry(hovered: hovered) { return standard }
+        let transform = indicatorTransform ?? DockAxisTransform(edge: layoutEdge,
+            length: layoutEdge.isHorizontal ? frame.maxX : frame.maxY,
+            thickness: layoutEdge.isHorizontal ? frame.maxY : frame.maxX)
+        func inDocument(_ rect: CGRect) -> CGRect {
+            rect.offsetBy(dx: frame.minX, dy: frame.minY)
+        }
+        let canonical = appearance.canonicalFrame(content: transform.rectToCanonical(inDocument(localIndicatorContent ?? visibleContentBounds)),
+            tile: transform.rectToCanonical(frame), defaultFrame: transform.rectToCanonical(inDocument(standard)),
+            hovered: hovered, backingScale: window?.backingScaleFactor ?? 2)
+        return transform.rectToPhysical(canonical).offsetBy(dx: -frame.minX, dy: -frame.minY)
     }
 
     /// Pinning replaces the transient running entry's UUID with its saved UUID.
@@ -275,7 +300,20 @@ final class DockTile: NSView, NSDraggingSource {
     func setHovered(_ value: Bool) {
         guard hovered != value else { return }
         hovered = value
+        let appearance = store.configuration.runningIndicator
+        if appearance.normalSize != appearance.hoverSize { refreshRunningIndicator() }
         onHover?(value)
+    }
+
+    func refreshRunningIndicator() {
+        if composited {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                indicatorPlane?.backgroundColor = store.configuration.runningIndicator.fillColor.cgColor
+            }
+            updateIndicatorGeometry()
+        } else {
+            needsDisplay = true
+        }
     }
 
     func refreshBadgeScale() {
@@ -324,7 +362,7 @@ final class DockTile: NSView, NSDraggingSource {
         }
         guard enabled, let app = entry.apps.first else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            indicatorPlane?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.8).cgColor
+            indicatorPlane?.backgroundColor = store.configuration.runningIndicator.fillColor.cgColor
         }
         indicatorPlane?.isHidden = !store.isRunning(app)
         updateCompositedGeometry()
@@ -349,11 +387,14 @@ final class DockTile: NSView, NSDraggingSource {
     private func updateCompositedGeometry() {
         _ = prepareRaster()
         if artworkPlane?.frame != visualIconBounds { artworkPlane?.frame = visualIconBounds }
+        updateIndicatorGeometry()
+    }
+
+    private func updateIndicatorGeometry() {
         let dot = runningIndicatorBounds
-        if indicatorPlane?.frame != dot {
-            indicatorPlane?.frame = dot
-            indicatorPlane?.cornerRadius = dot.width / 2
-        }
+        if indicatorPlane?.frame != dot { indicatorPlane?.frame = dot }
+        let radius = store.configuration.runningIndicator.cornerRadius(in: dot)
+        if indicatorPlane?.cornerRadius != radius { indicatorPlane?.cornerRadius = radius }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -376,8 +417,11 @@ final class DockTile: NSView, NSDraggingSource {
         }
         else if let app = entry.apps.first { store.icon(for: app).draw(in: iconRect) }
         if entry.apps.contains(where: store.isRunning) {
-            NSColor.labelColor.withAlphaComponent(0.8).setFill()
-            NSBezierPath(ovalIn: runningIndicatorBounds).fill()
+            let style = store.configuration.runningIndicator
+            let dot = runningIndicatorBounds
+            style.fillColor.setFill()
+            let radius = style.cornerRadius(in: dot)
+            NSBezierPath(roundedRect: dot, xRadius: radius, yRadius: radius).fill()
         }
         if dragInside && !mergeReady {
             NSColor.controlAccentColor.setFill()

@@ -2,6 +2,28 @@ import XCTest
 @testable import DualDockCore
 
 final class PreviewWindowPolicyTests: XCTestCase {
+    func testOrderedOutSurfaceRequiresConfirmedAbsenceOnTheCurrentDesktop() {
+        func retained(visible: Bool = false, active: Bool = false, hidden: Bool = false,
+                      accessible: Bool? = false, assigned: Set<UInt64>? = [3],
+                      current: Set<UInt64>? = [3, 180]) -> Bool {
+            PreviewWindowPolicy.isRetainedSurface(isOnScreen: visible, isActive: active,
+                appIsHidden: hidden, hasAccessibleWindow: accessible,
+                assignedSpaces: assigned, currentSpaces: current)
+        }
+        XCTAssertTrue(retained())
+        XCTAssertTrue(retained(assigned: []))
+        XCTAssertFalse(retained(visible: true))
+        XCTAssertFalse(retained(active: true))
+        XCTAssertFalse(retained(hidden: true))
+        XCTAssertFalse(retained(accessible: true))   // AX can restore minimized windows.
+        XCTAssertFalse(retained(accessible: nil))    // Permission or an incomplete AX inventory.
+        XCTAssertFalse(retained(assigned: [181]))    // Real window on a different desktop.
+        XCTAssertFalse(retained(assigned: [3, 181]))
+        XCTAssertFalse(retained(assigned: nil))
+        XCTAssertFalse(retained(current: nil))
+        XCTAssertFalse(retained(current: []))
+    }
+
     func testHiddenGenericShellRequiresConfirmedAccessibilityAbsence() {
         XCTAssertTrue(PreviewWindowPolicy.isBackgroundShellCandidate(
             isOnScreen: false, isActive: false, title: " 微信 ",

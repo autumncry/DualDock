@@ -9,8 +9,8 @@ xcrun swiftc -swift-version 5 -O -emit-module -emit-library -module-name DualDoc
   -emit-module-path "$CHECK_DIR/DualDockCore.swiftmodule" \
   -module-cache-path "$CHECK_DIR/module-cache" -o "$CHECK_DIR/libDualDockCore.dylib"
 
-# The fixture supplies only fullscreen state; the controller and disabled
-# obstruction service are production code, with no test-only source rewrites.
+# Inject fullscreen state and window geometry while using the production
+# controller, asynchronous obstruction reader and per-display transitions.
 xcrun swiftc -swift-version 5 -O \
   "$ROOT_DIR/Sources/DualDock/DockVisibilityController.swift" \
   "$ROOT_DIR/Sources/DualDock/WindowObstructionService.swift" \

@@ -13,12 +13,14 @@ public struct SettingsPreviewLayout: Equatable, Sendable {
     /// x follows the ordered row; y moves across its thickness, for every edge.
     public let scrollOffset: CGPoint
     public let maximumScrollOffset: CGPoint
+    private let documentToPreview: CGAffineTransform
+
+    public func documentFrame(_ rect: CGRect) -> CGRect { rect.applying(documentToPreview) }
 
     public init(geometry g: DockGeometry, zoom: CGFloat, viewportSize: CGSize,
-                scrollOffset requestedOffset: CGPoint = .zero) {
+                scrollOffset requestedOffset: CGPoint = .zero, inset: CGFloat = 14) {
         let scale = zoom.isFinite && zoom > 0 ? zoom : 0.75
         self.scale = scale
-        let inset: CGFloat = 14
         let width = max(1, viewportSize.width), height = max(1, viewportSize.height)
         let canvas = CGSize(width: g.canvasSize.width * scale, height: g.canvasSize.height * scale)
         let horizontal = g.edge.isHorizontal
@@ -55,10 +57,11 @@ public struct SettingsPreviewLayout: Equatable, Sendable {
         // continue through any content clipped by the physical screen limit.
         let documentOffset = max(0, offset.x - outerRange) / scale
         let scroll = g.scrollOrigin(forCanonicalOffset: documentOffset)
-        func documentFrame(_ rect: CGRect) -> CGRect {
-            project(rect.offsetBy(dx: g.viewportRect.minX - scroll.x, dy: g.viewportRect.minY - scroll.y))
-        }
-        iconFrames = g.iconFrames.map(documentFrame)
-        dividerFrame = g.dividerFrame.map(documentFrame)
+        let documentToPreview = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale,
+            tx: origin.x + (g.viewportRect.minX - scroll.x) * scale,
+            ty: origin.y + (g.canvasSize.height - g.viewportRect.minY + scroll.y) * scale)
+        self.documentToPreview = documentToPreview
+        iconFrames = g.iconFrames.map { $0.applying(documentToPreview) }
+        dividerFrame = g.dividerFrame?.applying(documentToPreview)
     }
 }

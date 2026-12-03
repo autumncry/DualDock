@@ -63,13 +63,14 @@ public struct DockConfiguration: Codable, Equatable, Sendable {
     /// Influence radius in icon-center distances; independent of peak size.
     public var magnificationRadius: Double = 2.5
     public var folderAppearance = DockFolderAppearance()
+    public var runningIndicator = DockIndicatorAppearance()
     public var pageTransition: DockPageTransition = .slide
     public var showPreviews: Bool = true
     public var showBadges: Bool = true
     public var badgeScale: Double = 1
     public var hideSystemDock: Bool = false
     public var autoHideDock: Bool = false
-    /// Persisted compatibility key. The current behavior is maximized-only.
+    /// Persisted compatibility key for hiding when maximized or tiled windows fill a display.
     public var autoHideWhenObstructed: Bool = false
     public var autoHideWhenMaximized: Bool {
         get { autoHideWhenObstructed }
@@ -81,7 +82,7 @@ public struct DockConfiguration: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, entries, mode, iconSize, iconSpacing, dockWidthReferenceSpacing, dockWidth, autoAdjustWidth
         case manualIconScale, synchronizeSizes, displaySettings, manualAutoLength, manualContentPadding, customSizing
-        case folderAppearance, pageTransition
+        case folderAppearance, runningIndicator, pageTransition
         case magnificationEnabled, magnificationScale, magnificationRadius, showPreviews, showBadges, badgeScale, hideSystemDock, autoHideDock, autoHideWhenObstructed
     }
 
@@ -109,6 +110,7 @@ public struct DockConfiguration: Codable, Equatable, Sendable {
         magnificationScale = try values.decodeIfPresent(Double.self, forKey: .magnificationScale) ?? 5.0 / 3.0
         magnificationRadius = try values.decodeIfPresent(Double.self, forKey: .magnificationRadius) ?? 2.5
         folderAppearance = (try? values.decode(DockFolderAppearance.self, forKey: .folderAppearance)) ?? DockFolderAppearance()
+        runningIndicator = (try? values.decode(DockIndicatorAppearance.self, forKey: .runningIndicator)) ?? DockIndicatorAppearance()
         pageTransition = (try? values.decode(DockPageTransition.self, forKey: .pageTransition)) ?? .slide
         showPreviews = try values.decodeIfPresent(Bool.self, forKey: .showPreviews) ?? true
         showBadges = try values.decodeIfPresent(Bool.self, forKey: .showBadges) ?? true
@@ -123,6 +125,7 @@ public struct DockConfiguration: Codable, Equatable, Sendable {
         // Store the requested height independently from currently connected
         // displays. DockSizingLimits clamps it before any rendering arithmetic.
         folderAppearance.normalize()
+        runningIndicator.normalize()
         let range = Self.badgeScaleRange
         badgeScale = badgeScale.isFinite ? min(range.upperBound, max(range.lowerBound, badgeScale)) : 1
         iconSize = iconSize.isFinite ? max(24, iconSize) : 48

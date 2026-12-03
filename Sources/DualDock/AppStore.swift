@@ -1049,6 +1049,7 @@ extension DockConfiguration {
     func matchesExceptTileArtwork(_ other: Self) -> Bool {
         var copy = self
         copy.folderAppearance = other.folderAppearance
+        copy.runningIndicator = other.runningIndicator
         copy.badgeScale = other.badgeScale
         return copy == other
     }

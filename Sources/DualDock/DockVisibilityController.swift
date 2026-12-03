@@ -27,7 +27,8 @@ final class DockVisibilityController {
     private let autoHideDock: () -> Bool
     private let apply: (Snapshot) -> Void
     private let pointer: () -> NSPoint
-    private let obstruction = WindowObstructionService()
+    private let obstruction: WindowObstructionService
+    private var workspaceCoverage: [CGDirectDisplayID: (area: CGRect, frames: [CGRect], filled: Bool)] = [:]
     private var states: [CGDirectDisplayID: DockVisibilityPolicy] = [:]
     private var knownSpaceIDs: [CGDirectDisplayID: UInt64] = [:]
     private var lastSnapshot = Snapshot(hidden: [], fullscreen: [])
@@ -38,16 +39,18 @@ final class DockVisibilityController {
 
     init(windows: WindowService, targets: @escaping () -> [Target],
          autoHideWhenMaximized: @escaping () -> Bool, autoHideDock: @escaping () -> Bool,
+         obstruction: WindowObstructionService? = nil,
          pointer: @escaping () -> NSPoint = { NSEvent.mouseLocation },
          apply: @escaping (Snapshot) -> Void) {
         self.windows = windows
         self.targets = targets
         self.autoHideWhenMaximized = autoHideWhenMaximized
         self.autoHideDock = autoHideDock
+        self.obstruction = obstruction ?? WindowObstructionService()
         self.apply = apply
         self.pointer = pointer
         windows.onFullscreenStateChange = { [weak self] in self?.refresh() }
-        obstruction.onUpdate = { [weak self] in self?.refresh() }
+        self.obstruction.onUpdate = { [weak self] in self?.refresh() }
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
                      NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
@@ -75,6 +78,7 @@ final class DockVisibilityController {
         let all = targets()
         let valid = Set(all.map(\.id))
         states = states.filter { valid.contains($0.key) }
+        workspaceCoverage = workspaceCoverage.filter { valid.contains($0.key) }
         let fullscreen = windows.fullscreenDisplayIDs(screens: all.map(\.screen)).intersection(valid)
         // The native fullscreen read also supplies Space identities, so this
         // adds no WindowServer query. Detect changes on polls as well as events:
@@ -99,6 +103,7 @@ final class DockVisibilityController {
         if checkingMaximized != needsMaximizedFrames {
             checkingMaximized = needsMaximizedFrames
             obstruction.invalidate(clear: true)
+            workspaceCoverage.removeAll(keepingCapacity: true)
         }
         // Forced applies are also used by live resizing. Only the maximize-only
         // mode on a normal desktop needs scheduled window bounds reads.
@@ -110,6 +115,7 @@ final class DockVisibilityController {
             var state = states[target.id] ?? DockVisibilityPolicy(initiallyVisible: target.pointerInside || target.interacting)
             let isFullscreen = fullscreen.contains(target.id)
             let physical = Self.fullscreenBounds(for: target.screen)
+            let desktopFilled = !isFullscreen && needsMaximizedFrames && fillsWorkspace(on: target)
             let activationBounds = isFullscreen ? physical : target.visibleFrame
             let edge = DockVisibilityPolicy.activationRegion(backdrop: target.backdrop, edge: target.edge,
                                                               visibleScreen: activationBounds,
@@ -117,13 +123,12 @@ final class DockVisibilityController {
             // A visible system Dock may reserve part of the desktop. In ordinary
             // auto-hide mode accept the physical edge as well as the workspace edge.
             // The top hotspot stays under the menu bar and camera safe area.
-            let physicalEdge = alwaysHide && !isFullscreen && target.edge != .top && physical != activationBounds &&
+            let physicalEdge = (alwaysHide || desktopFilled) && !isFullscreen && target.edge != .top && physical != activationBounds &&
                 DockVisibilityPolicy.activationRegion(backdrop: target.backdrop, edge: target.edge,
                                                      visibleScreen: physical).contains(pointer)
             let visible = state.update(now: now, fullscreen: isFullscreen, autoHide: needsMaximizedFrames,
-                maximized: !isFullscreen && needsMaximizedFrames && obstruction.frames.contains {
-                    DockVisibilityPolicy.isMaximizedWindow($0, in: target.visibleFrame)
-                }, autoHideDock: alwaysHide, pointerAtEdge: edge.contains(pointer) || physicalEdge,
+                maximized: desktopFilled,
+                autoHideDock: alwaysHide, pointerAtEdge: edge.contains(pointer) || physicalEdge,
                 pointerInsideDock: target.pointerInside, interacting: target.interacting,
                 holdsGroupInteraction: target.holdsGroupInteraction)
             states[target.id] = state
@@ -134,6 +139,18 @@ final class DockVisibilityController {
             lastSnapshot = snapshot
             apply(snapshot)
         }
+    }
+
+    // The pointer timer runs even while the workspace is stationary. Recheck
+    // the arrangement only when its window stack or usable screen area changes.
+    private func fillsWorkspace(on target: Target) -> Bool {
+        let frames = obstruction.frames
+        if let cached = workspaceCoverage[target.id], cached.area == target.visibleFrame, cached.frames == frames {
+            return cached.filled
+        }
+        let filled = DockVisibilityPolicy.fillsWorkspace(frames, in: target.visibleFrame)
+        workspaceCoverage[target.id] = (target.visibleFrame, frames, filled)
+        return filled
     }
 
     /// Fullscreen edge activation belongs to the physical display, not the
@@ -155,6 +172,7 @@ final class DockVisibilityController {
         windows.onFullscreenStateChange = nil
         windows.stopFullscreenMonitoring()
         obstruction.stop()
+        workspaceCoverage.removeAll()
         states.removeAll()
         knownSpaceIDs.removeAll()
     }

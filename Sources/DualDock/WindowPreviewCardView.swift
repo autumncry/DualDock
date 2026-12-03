@@ -3,29 +3,39 @@ import AppKit
 /// Separate sibling buttons keep the close target independent of thumbnail activation.
 @MainActor
 final class WindowPreviewCardView: NSView {
-    let thumbnailButton = NSButton()
+    let thumbnailButton = PreviewActivationButton()
     let closeButton = PreviewCloseButton()
     let titleLabel: NSTextField
+    private let artwork = NSImageView()
+    private var pointerTracking: NSTrackingArea?
+    private(set) var showsHoverBorder = false {
+        didSet { if oldValue != showsHoverBorder { needsDisplay = true } }
+    }
     var onActivate: (() -> Void)?
     var onClose: (() -> Void)?
 
     init(title: String, image: NSImage, canClose: Bool) {
         titleLabel = NSTextField(labelWithString: title)
         super.init(frame: NSRect(x: 0, y: 0, width: 192, height: 140))
-        thumbnailButton.image = image
-        thumbnailButton.imageScaling = .scaleProportionallyUpOrDown
-        thumbnailButton.imagePosition = .imageOnly
+        artwork.image = image
+        artwork.imageScaling = .scaleProportionallyUpOrDown
+        artwork.setAccessibilityElement(false)
+        addSubview(artwork)
+        thumbnailButton.title = ""
+        thumbnailButton.isTransparent = true
         thumbnailButton.isBordered = false
         thumbnailButton.target = self
         thumbnailButton.action = #selector(activatePreview)
         thumbnailButton.toolTip = title
         thumbnailButton.setAccessibilityLabel(L("切换到 \(title)", "Switch to \(title)"))
-        addSubview(thumbnailButton)
 
         titleLabel.font = .systemFont(ofSize: 11)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.alignment = .center
         addSubview(titleLabel)
+        // The clickable target includes the image, its letterbox and its title.
+        // The close control is the only sibling above the transparent button.
+        addSubview(thumbnailButton)
 
         closeButton.target = self
         closeButton.action = #selector(closePreview)
@@ -39,9 +49,37 @@ final class WindowPreviewCardView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerTracking { removeTrackingArea(pointerTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerTracking = area
+        if let window, window.isVisible { trackPointer(at: window.mouseLocationOutsideOfEventStream) }
+        else { showsHoverBorder = false }
+    }
+
+    override func mouseEntered(with event: NSEvent) { trackPointer(at: event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { trackPointer(at: event.locationInWindow) }
+
+    private func trackPointer(at point: NSPoint) {
+        showsHoverBorder = bounds.intersection(visibleRect).contains(convert(point, from: nil))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard showsHoverBorder else { return }
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 7, yRadius: 7)
+        NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
+        outline.fill()
+        NSColor.controlAccentColor.setStroke()
+        outline.lineWidth = 2.5
+        outline.stroke()
+    }
+
     var thumbnailContentFrame: NSRect {
-        let box = thumbnailButton.frame
-        guard let image = thumbnailButton.image, image.size.width > 0, image.size.height > 0 else { return box }
+        let box = artwork.frame
+        guard let image = artwork.image, image.size.width > 0, image.size.height > 0 else { return box }
         let scale = min(box.width / image.size.width, box.height / image.size.height)
         let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
         return NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
@@ -50,8 +88,9 @@ final class WindowPreviewCardView: NSView {
 
     override func layout() {
         super.layout()
-        thumbnailButton.frame = NSRect(x: 0, y: 26, width: bounds.width, height: 108)
-        titleLabel.frame = NSRect(x: 0, y: 5, width: bounds.width, height: 18)
+        thumbnailButton.frame = bounds
+        artwork.frame = NSRect(x: 4, y: 26, width: max(0, bounds.width - 8), height: 108)
+        titleLabel.frame = NSRect(x: 4, y: 5, width: max(0, bounds.width - 8), height: 18)
         let image = thumbnailContentFrame
         let side: CGFloat = 22
         closeButton.frame = NSRect(x: max(0, image.maxX - side - 3),
@@ -74,6 +113,11 @@ final class WindowPreviewCardView: NSView {
             closeButton.isHidden = true
         }
     }
+}
+
+@MainActor
+final class PreviewActivationButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 @MainActor

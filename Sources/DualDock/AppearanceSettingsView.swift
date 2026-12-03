@@ -1,17 +1,27 @@
 import SwiftUI
 import DualDockCore
 
+private extension DockRGBColor {
+    init?(nsColor: NSColor) {
+        guard let rgb = nsColor.usingColorSpace(.sRGB) else { return nil }
+        self.init(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
+    }
+}
+
 struct AppearanceSettingsView: View {
     @Environment(\.dualDockLanguage) private var localize
     @ObservedObject var store: AppStore
     @Binding var selectedDisplayID: String?
     @State private var advanced = false
+    @State private var showsIndicators: Bool
     @State private var focus: DockPreviewFocus = .none
     private let showsScope: Bool
-    init(store: AppStore, selectedDisplayID: Binding<String?>, advancedInitially: Bool = false, showsScope: Bool = true) {
+    init(store: AppStore, selectedDisplayID: Binding<String?>, advancedInitially: Bool = false,
+         indicatorsInitially: Bool = false, showsScope: Bool = true) {
         self.store = store
         _selectedDisplayID = selectedDisplayID
         _advanced = State(initialValue: advancedInitially)
+        _showsIndicators = State(initialValue: indicatorsInitially)
         self.showsScope = showsScope
     }
     private var adaptive: Bool { store.configuration.adaptiveSizing }
@@ -65,11 +75,80 @@ struct AppearanceSettingsView: View {
                     }
                 }
             }
+            indicatorControls
         }
     }
 
     private var sample: some View {
         SettingsDockPreview(store: store, displayID: selectedDisplayID, focus: focus)
+    }
+
+    private func indicatorBinding<Value>(_ path: WritableKeyPath<DockIndicatorAppearance, Value>) -> Binding<Value> {
+        Binding(get: { store.configuration.runningIndicator[keyPath: path] },
+                set: { value in store.update { $0.runningIndicator[keyPath: path] = value } })
+    }
+
+    private var indicatorControls: some View {
+        let style = store.configuration.runningIndicator
+        let title = localize("运行指示点", "Running indicators")
+        return DisclosureGroup(isExpanded: $showsIndicators) {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsIndicatorPreview(store: store, edge: presentation.edge, appearance: style)
+                    .padding(.bottom, 5)
+                SettingsFormRow(localize("形状", "Shape")) {
+                    Picker(localize("指示点形状", "Indicator shape"), selection: indicatorBinding(\.shape)) {
+                        Text(localize("圆形", "Circle")).tag(DockIndicatorShape.circle)
+                        Text(localize("短横", "Dash")).tag(DockIndicatorShape.capsule)
+                        Text(localize("方形", "Square")).tag(DockIndicatorShape.square)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                SettingsFormRow(localize("颜色", "Color")) {
+                    HStack(spacing: 8) {
+                        Picker(localize("指示点颜色", "Indicator color"), selection: Binding(
+                            get: { store.configuration.runningIndicator.color != nil },
+                            set: { custom in
+                                let color = custom ? DockRGBColor(nsColor: .controlAccentColor) : nil
+                                store.update { $0.runningIndicator.color = color }
+                            })) {
+                            Text(localize("跟随系统", "Automatic")).tag(false)
+                            Text(localize("自选", "Custom")).tag(true)
+                        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                        if let chosen = style.color {
+                            ColorPicker(localize("自选指示点颜色", "Custom indicator color"), selection: Binding(
+                                get: { Color(.sRGB, red: chosen.red, green: chosen.green, blue: chosen.blue) },
+                                set: { newColor in
+                                    guard let rgb = DockRGBColor(nsColor: NSColor(newColor)) else { return }
+                                    store.update { $0.runningIndicator.color = rgb }
+                                }), supportsOpacity: false).labelsHidden()
+                        }
+                    }
+                }
+                Divider()
+                SettingsFormSlider(title: localize("未指向大小", "Resting size"), value: indicatorBinding(\.normalSize),
+                                   range: DockIndicatorAppearance.sizeRange, onEditingChanged: finishEditing)
+                SettingsFormSlider(title: localize("指向时大小", "Hovered size"), value: indicatorBinding(\.hoverSize),
+                                   range: DockIndicatorAppearance.sizeRange, onEditingChanged: finishEditing)
+                SettingsFormSlider(title: localize("距图标", "Icon gap"), value: indicatorBinding(\.distance),
+                                   range: DockIndicatorAppearance.distanceRange, onEditingChanged: finishEditing)
+                HStack {
+                    Spacer()
+                    Button(localize("恢复系统默认样式", "Restore System Style")) {
+                        store.update { $0.runningIndicator = DockIndicatorAppearance() }
+                        store.flushPendingSave()
+                    }
+                    .accessibilityIdentifier("DualDock.Appearance.Indicator.Reset")
+                    .disabled(style == DockIndicatorAppearance())
+                }.padding(.top, 5)
+            }.controlSize(.small)
+        } label: {
+            Text(title).font(.system(size: 13, weight: .medium))
+            Spacer()
+            Text(localize("所有屏幕", "All displays")).font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+        .disclosureGroupStyle(SettingsDisclosureStyle(accessibilityTitle: title))
+        .padding(.horizontal, 12)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5))
     }
 
     @ViewBuilder private var baseControls: some View {
@@ -181,7 +260,7 @@ struct AppearanceSettingsView: View {
             Picker(localize("位置", "Position"), selection: Binding(get: { selectedDisplayID.map { store.edge(for: $0) } ?? .bottom }, set: { edge in
                 if let selectedDisplayID { store.setEdge(edge, for: selectedDisplayID) }
             })) {
-                ForEach([DockEdge.bottom, .left, .right, .top], id: \.self) { edge in Text(edgeTitle(edge)).tag(edge) }
+                ForEach([DockEdge.bottom, .left, .right, .top], id: \.self) { edge in Text(edgeTitle(edge, in: localize)).tag(edge) }
             }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 330, alignment: .leading)
         }
     }

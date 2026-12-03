@@ -3,6 +3,20 @@ import ApplicationServices
 import DualDockCore
 import Darwin
 
+extension NSRunningApplication {
+    /// Finder and some helper apps have no LaunchServices launch date. Use the
+    /// kernel birth time for both capture and revalidation of a process identity.
+    nonisolated var dockProcessStart: Date? {
+        let pid = processIdentifier
+        guard pid > 0, !isTerminated else { return nil }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_pid == UInt32(pid), info.pbi_start_tvsec > 0 else { return launchDate }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
+    }
+}
+
 /// Shared only between the main actor and the serial recovery queue.
 final class ActivationRecoveryCancellation: @unchecked Sendable {
     private let lock = NSLock()
@@ -62,6 +76,7 @@ final class ApplicationActivationService {
                 openApplication: { url, completion in
                     let options = NSWorkspace.OpenConfiguration()
                     options.activates = true
+                    options.allowsRunningApplicationSubstitution = false
                     NSWorkspace.shared.openApplication(at: url, configuration: options) { app, error in
                         Task { @MainActor in completion(app.map(Self.snapshot), error?.localizedDescription) }
                     }
@@ -73,7 +88,7 @@ final class ApplicationActivationService {
         private static func snapshot(_ app: NSRunningApplication) -> Process {
             Process(pid: app.processIdentifier, bundleIdentifier: app.bundleIdentifier,
                     bundlePath: app.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path,
-                    launchDate: app.launchDate, regular: app.activationPolicy == .regular,
+                    launchDate: app.dockProcessStart, regular: app.activationPolicy == .regular,
                     active: app.isActive, terminated: app.isTerminated)
         }
 
@@ -218,7 +233,7 @@ final class ApplicationActivationService {
         let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
         // Ordinary apps need their native reopen event, including when every
         // window is minimized or Accessibility data is unavailable. Only an
-        // embedded helper requires process-specific activation instead.
+        // managed embedded helper requires process-specific activation instead.
         guard Self.isEmbedded(canonicalURL) else {
             openBundle(app, at: url, onFailure: onFailure)
             return
@@ -232,6 +247,13 @@ final class ApplicationActivationService {
         if !regular.isEmpty {
             guard let process = Self.processTarget(candidates: regular, windowOrder: environment.windowOrder()) else {
                 onFailure(LocalizedNotice("\(app.name) 有多个运行实例，暂时无法准确确定目标窗口。请从窗口预览中选择。", "Multiple instances of \(app.name) are running. Choose the window from its preview."))
+                return
+            }
+            // A host can ship independent GUI tools in Contents/Applications.
+            // DeviceHub, for example, can keep its regular process alive with
+            // no window. Activating that PID does not send a reopen event.
+            if matches.count == 1, Self.isBundledApplication(canonicalURL) {
+                openBundle(app, at: canonicalURL, onFailure: onFailure)
                 return
             }
             let activated = environment.activate(process)
@@ -279,7 +301,16 @@ final class ApplicationActivationService {
         }
     }
 
-    nonisolated private static func isEmbedded(_ url: URL) -> Bool {
+    /// An explicitly packaged GUI application, distinct from a helper in
+    /// Frameworks, Helpers, MacOS, or another private location.
+    nonisolated static func isBundledApplication(_ url: URL) -> Bool {
+        let directory = url.deletingLastPathComponent()
+        let contents = directory.deletingLastPathComponent()
+        return url.pathExtension.lowercased() == "app" && directory.lastPathComponent == "Applications"
+            && contents.lastPathComponent == "Contents" && contents.deletingLastPathComponent().pathExtension.lowercased() == "app"
+    }
+
+    nonisolated static func isEmbedded(_ url: URL) -> Bool {
         url.deletingLastPathComponent().pathComponents.contains { $0.lowercased().hasSuffix(".app") }
     }
 
@@ -332,22 +363,31 @@ enum ActivationWindowIdentity {
 enum VerifiedWindowActivation {
     private enum Exposure { case notListed, orderedOut, background, front }
 
+    /// LaunchServices can give a background worker its parent's bundle URL
+    /// (e.g. WeChat's wxplayer). A visibly distinct helper executable cannot
+    /// handle an app reopen. Keep ambiguous or actual second instances.
+    nonisolated static func isIncidentalWorker(regular: Bool, bundleID: String?, ownerID: String?,
+                                               executable: URL?, ownerExecutable: URL?) -> Bool {
+        guard !regular, bundleID == nil || bundleID != ownerID, let executable, let ownerExecutable else { return false }
+        return executable.standardizedFileURL.resolvingSymlinksInPath() != ownerExecutable.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
     /// A targeted optionIncludingWindow query can return no rows for a window
     /// that the app has ordered out. The all-windows snapshot retains its ID.
     nonisolated private static func rows() -> [[String: Any]]? {
         CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     }
 
-    nonisolated static func sourceRow(windowID: CGWindowID, pid: pid_t) -> [String: Any]? {
+    nonisolated static func sourceRow(windowID: CGWindowID, pid: pid_t, layer: Int = 0) -> [String: Any]? {
         guard let snapshot = rows() else { return nil }
-        return sourceRow(in: snapshot, windowID: windowID, pid: pid)
+        return sourceRow(in: snapshot, windowID: windowID, pid: pid, layer: layer)
     }
 
-    nonisolated private static func sourceRow(in snapshot: [[String: Any]], windowID: CGWindowID, pid: pid_t) -> [String: Any]? {
+    nonisolated private static func sourceRow(in snapshot: [[String: Any]], windowID: CGWindowID, pid: pid_t, layer: Int = 0) -> [String: Any]? {
         snapshot.first {
             ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID
                 && ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
-                && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+                && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == layer
         }
     }
 
@@ -356,8 +396,8 @@ enum VerifiedWindowActivation {
             as? [[String: Any]] ?? []
     }
 
-    nonisolated private static func contentFrame(_ row: [String: Any]) -> CGRect? {
-        guard (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+    nonisolated private static func contentFrame(_ row: [String: Any], layer: Int = 0) -> CGRect? {
+        guard (row[kCGWindowLayer as String] as? NSNumber)?.intValue == layer,
               (row[kCGWindowIsOnscreen as String] as? Bool) != false,
               ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.05,
               let bounds = row[kCGWindowBounds as String] as? [String: Any],
@@ -396,13 +436,13 @@ enum VerifiedWindowActivation {
     /// can lead the global list without obscuring the target. Within one app,
     /// selecting a different document must still bring that exact document forward.
     nonisolated static func isExposed(windowID: CGWindowID, pid: pid_t, in ordered: [[String: Any]],
-                                      companions: Set<CGWindowID> = []) -> Bool {
+                                      companions: Set<CGWindowID> = [], targetLayer: Int = 0) -> Bool {
         guard let index = ordered.firstIndex(where: {
             ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID &&
             ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
-        }), let target = contentFrame(ordered[index]) else { return false }
+        }), let target = contentFrame(ordered[index], layer: targetLayer) else { return false }
         return !ordered[..<index].contains { row in
-            guard let other = contentFrame(row) else { return false }
+            guard let other = contentFrame(row, layer: targetLayer) else { return false }
             if (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid {
                 let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value
                 return !(id.map(companions.contains) == true && PreviewWindowPolicy.coincident(other, target))
@@ -415,27 +455,40 @@ enum VerifiedWindowActivation {
     static func raise(windowID: CGWindowID, pid: pid_t, launchDate: Date?,
                       applicationPath: String?, expectedApp: AppReference, reopenOrderedOut: Bool = true,
                       didReopen: (() -> Void)? = nil, nativeTargetConfirmed: Bool = false,
-                      stableFor: TimeInterval = 0, proxyFront: () -> Bool = { false },
+                      targetLayer: Int = 0, restoredWindow: Bool = false, stableFor: TimeInterval = 0, proxyFront: () -> Bool = { false },
                       isCurrent: @escaping @Sendable () -> Bool = { true }) async -> Bool {
         guard windowID != 0, let launchDate, let applicationPath,
               let app = NSRunningApplication(processIdentifier: pid),
               let url = app.bundleURL, !Task.isCancelled else { return false }
         func live() -> Bool {
-            !Task.isCancelled && isCurrent() && !app.isTerminated && app.launchDate == launchDate
-                && WindowCloseTargetPolicy.matchesApplication(expected: expectedApp,
-                    capturedPath: applicationPath, capturedLaunchDate: launchDate,
-                    liveBundleID: app.bundleIdentifier, livePath: app.bundleURL?.path, liveLaunchDate: app.launchDate)
+            guard !Task.isCancelled, isCurrent(), !app.isTerminated else { return false }
+            return WindowCloseTargetPolicy.matchesApplication(expected: expectedApp,
+                capturedPath: applicationPath, capturedLaunchDate: launchDate,
+                liveBundleID: app.bundleIdentifier, livePath: app.bundleURL?.path, liveLaunchDate: app.dockProcessStart)
         }
         var inspected: Set<CGWindowID> = []
         var companions: Set<CGWindowID> = []
+        var verifiedLayer = targetLayer
         func exposure(acceptProxy: Bool = false) async -> Exposure? {
-            guard live() else { return nil }
-            guard let row = sourceRow(windowID: windowID, pid: pid) else { return .notListed }
+            guard live(), let snapshot = rows() else { return nil }
+            // WindowServer parks minimized panels at layer zero. Restoration can
+            // return the same window to its app's chosen level asynchronously.
+            if restoredWindow, verifiedLayer == 0,
+               sourceRow(in: snapshot, windowID: windowID, pid: pid, layer: WindowCompanionInspector.primaryPanelLevel) != nil {
+                let proved = await Task.detached(priority: .userInitiated) {
+                    let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+                    return WindowCompanionInspector.primaryPanelID(pid: pid, in: snapshot,
+                        allowed: { isCurrent() && ProcessInfo.processInfo.systemUptime < deadline }) == windowID
+                }.value
+                guard live() else { return nil }
+                if proved { verifiedLayer = WindowCompanionInspector.primaryPanelLevel }
+            }
+            guard let row = sourceRow(in: snapshot, windowID: windowID, pid: pid, layer: verifiedLayer) else { return .notListed }
             guard (row[kCGWindowIsOnscreen as String] as? Bool) == true else { return .orderedOut }
             guard (app.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) ||
                     (acceptProxy && proxyFront()) else { return .background }
             var rows = orderedOnscreenRows()
-            let candidates = possibleCompanions(windowID: windowID, pid: pid, in: rows)
+            let candidates: Set<CGWindowID> = verifiedLayer == 0 ? possibleCompanions(windowID: windowID, pid: pid, in: rows) : []
             if candidates != inspected {
                 inspected = candidates
                 companions = await Task.detached(priority: .userInitiated) {
@@ -448,7 +501,7 @@ enum VerifiedWindowActivation {
                     || (acceptProxy && proxyFront()) else { return .background }
                 rows = orderedOnscreenRows()
             }
-            return isExposed(windowID: windowID, pid: pid, in: rows, companions: companions) ? .front : .background
+            return isExposed(windowID: windowID, pid: pid, in: rows, companions: companions, targetLayer: verifiedLayer) ? .front : .background
         }
         let previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
         func focusStillBelongsToRequest() -> Bool {
@@ -459,16 +512,19 @@ enum VerifiedWindowActivation {
             // A path-based reopen is ambiguous if several instances own that path.
             let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
             guard app.activationPolicy == .regular,
-                  !canonical.deletingLastPathComponent().pathComponents.contains(where: { $0.lowercased().hasSuffix(".app") }) else { return false }
+                  (!canonical.deletingLastPathComponent().pathComponents.contains(where: { $0.lowercased().hasSuffix(".app") })
+                    || ApplicationActivationService.isBundledApplication(canonical)) else { return false }
             let instances = NSWorkspace.shared.runningApplications.filter {
                 !$0.isTerminated && $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath() == canonical
+                    && !isIncidentalWorker(regular: $0.activationPolicy == .regular, bundleID: $0.bundleIdentifier,
+                        ownerID: app.bundleIdentifier, executable: $0.executableURL, ownerExecutable: app.executableURL)
             }
             guard instances.count == 1, instances.first?.processIdentifier == pid, live(), focusStillBelongsToRequest() else { return false }
             let options = NSWorkspace.OpenConfiguration()
             options.activates = true
             options.allowsRunningApplicationSubstitution = false
             guard let opened = try? await NSWorkspace.shared.openApplication(at: canonical, configuration: options),
-                  opened.processIdentifier == pid, opened.launchDate == launchDate, live() else { return false }
+                  opened.processIdentifier == pid, opened.dockProcessStart == launchDate, live() else { return false }
             didReopen?()
             return true
         }
@@ -504,7 +560,7 @@ enum VerifiedWindowActivation {
             }
             exposedSince = nil
             guard focusStillBelongsToRequest() else { return false }
-            if !didRequestReopen, current == .background, ProcessInfo.processInfo.systemUptime >= start + 0.3,
+            if verifiedLayer == 0, !didRequestReopen, current == .background, ProcessInfo.processInfo.systemUptime >= start + 0.3,
                isSoleVisibleContent(windowID: windowID, pid: pid, in: orderedOnscreenRows(), companions: companions) {
                 didRequestReopen = true
                 _ = await reopen()
@@ -534,7 +590,7 @@ enum VerifiedWindowActivation {
                     let deadline = ProcessInfo.processInfo.systemUptime + 0.10
                     func current() -> Bool {
                         !cancellation.isCancelled && isCurrent() && ProcessInfo.processInfo.systemUptime < deadline
-                            && NSRunningApplication(processIdentifier: pid)?.launchDate == launchDate
+                            && NSRunningApplication(processIdentifier: pid)?.dockProcessStart == launchDate
                     }
                     let app = AXUIElementCreateApplication(pid)
                     AXUIElementSetMessagingTimeout(app, 0.04)

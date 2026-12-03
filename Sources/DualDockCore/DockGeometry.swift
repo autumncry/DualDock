@@ -58,6 +58,14 @@ public struct DockGeometry: Equatable, Sendable {
         let dividerIndex: Int?
     }
     private let opticalContext: OpticalContext?
+    // Legacy spacing uses full image canvases for hit testing. Indicators
+    // still follow the visible pixels inside those canvases.
+    private var legacyArtworkBounds: [CGRect] = []
+
+    public func canonicalIndicatorContent(at index: Int) -> CGRect {
+        guard legacyArtworkBounds.indices.contains(index) else { return canonicalContentFrames[index] }
+        return DockOpticalSpacingPolicy.contentFrame(icon: canonicalIconFrames[index], bound: legacyArtworkBounds[index])
+    }
 
     public var canvasTransform: DockAxisTransform {
         .init(edge: edge, length: canonicalCanvasSize.width, thickness: canonicalCanvasSize.height)
@@ -209,7 +217,7 @@ public struct DockGeometry: Equatable, Sendable {
             canonicalViewportRect: viewport, canonicalTileFrames: tiles, canonicalIconFrames: icons,
             canonicalContentFrames: icons, canonicalHitFrames: tiles,
             canonicalDotFrames: dots, canonicalDividerFrame: separatorFrame,
-            bodyLength: bodyLength, barThickness: thickness, opticalContext: nil)
+            bodyLength: bodyLength, barThickness: thickness, opticalContext: nil, legacyArtworkBounds: bounds)
     }
 
     private static func makeOptical(count: Int, edge: DockEdge, style: DockGeometryStyle,
@@ -421,7 +429,8 @@ public struct DockGeometry: Equatable, Sendable {
             canonicalContentFrames: icons,
             canonicalHitFrames: tiles,
             canonicalDotFrames: dots,
-            canonicalDividerFrame: divider, bodyLength: bodyLength, barThickness: barThickness, opticalContext: nil)
+            canonicalDividerFrame: divider, bodyLength: bodyLength, barThickness: barThickness, opticalContext: nil,
+            legacyArtworkBounds: target.legacyArtworkBounds)
     }
 
     public func maximumDifference(from other: DockGeometry) -> CGFloat {

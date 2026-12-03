@@ -113,7 +113,7 @@ final class WindowInteractionBackend {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let browserIcon = WeChatBrowserWindowRouter.hostURL(for: app) != nil
         let processes = NSWorkspace.shared.runningApplications.compactMap { running -> ProcessSnapshot? in
-            guard !running.isTerminated, let url = running.bundleURL, let date = running.launchDate else { return nil }
+            guard !running.isTerminated, let url = running.bundleURL, let date = running.dockProcessStart else { return nil }
             if browserIcon {
                 guard running.activationPolicy == .regular, running.bundleIdentifier == app.id,
                       Self.canonical(url.path) == path else { return nil }
@@ -148,11 +148,11 @@ final class WindowInteractionBackend {
         // A stale AX object cannot identify a replacement document. The
         // WindowServer identity may still be valid even when AX has lost it.
         guard result == .performed || (action == .activate && result == .missing) else { return result }
-        let visible = await recover(item.id, for: app, nativeTargetConfirmed: result == .performed, proxy:item.foregroundProxy, isCurrent:allowed)
+        let visible = await recover(item.id, for: app, nativeTargetConfirmed: result == .performed, targetLayer: item.windowLayer, restoredWindow: action == .restore && result == .performed, proxy:item.foregroundProxy, isCurrent:allowed)
         guard allowed(), !Task.isCancelled else { return .superseded }
         if visible { return .performed }
         guard result != .missing, Self.liveApplication(item.id, expected: app) != nil,
-              VerifiedWindowActivation.sourceRow(windowID: item.id.windowID, pid: item.id.pid) != nil
+              VerifiedWindowActivation.sourceRow(windowID: item.id.windowID, pid: item.id.pid, layer: item.windowLayer) != nil
         else { return .missing }
         return .failed
     }
@@ -163,11 +163,11 @@ final class WindowInteractionBackend {
         return await recover(id, for: app, nativeTargetConfirmed: false, isCurrent: { epoch.current() == request })
     }
 
-    private func recover(_ id: DockWindowIdentity, for app: AppReference, nativeTargetConfirmed: Bool,
+    private func recover(_ id: DockWindowIdentity, for app: AppReference, nativeTargetConfirmed: Bool, targetLayer: Int = 0, restoredWindow: Bool = false,
                          proxy: WeChatBrowserWindowRouter.Instance? = nil, isCurrent: @escaping @Sendable () -> Bool) async -> Bool {
         await VerifiedWindowActivation.raise(windowID: id.windowID, pid: id.pid, launchDate: id.processLaunchDate,
             applicationPath: id.applicationPath, expectedApp: app, reopenOrderedOut: false,
-            nativeTargetConfirmed: nativeTargetConfirmed, stableFor: proxy == nil ? 0 : 0.22,
+            nativeTargetConfirmed: nativeTargetConfirmed, targetLayer: targetLayer, restoredWindow: restoredWindow, stableFor: proxy == nil ? 0 : 0.22,
             proxyFront: { proxy.map { WeChatBrowserWindowRouter.frontProxy($0,host:app) } ?? false }, isCurrent:isCurrent)
     }
 
@@ -186,7 +186,7 @@ final class WindowInteractionBackend {
 
     nonisolated private static func liveApplication(_ identity: DockWindowIdentity, expected: AppReference?) -> NSRunningApplication? {
         guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated,
-              app.launchDate == identity.processLaunchDate, let path = app.bundleURL?.path,
+              app.dockProcessStart == identity.processLaunchDate, let path = app.bundleURL?.path,
               canonical(path) == identity.applicationPath else { return nil }
         if let expected, app.bundleIdentifier != expected.id && canonical(expected.path) != identity.applicationPath { return nil }
         return app
@@ -295,6 +295,8 @@ final class WindowInteractionBackend {
             for candidate in [focused, main].compactMap({ $0 }) where !windows.contains(where: { CFEqual($0, candidate) }) {
                 windows.append(candidate)
             }
+            let panelID = WindowCompanionInspector.primaryPanelID(pid: process.pid, in: rows, windows: windows,
+                allowed: { !reader.expired })
             var seen: Set<CGWindowID> = []
             var unknownWindows: [WindowCompanionInspector.Identified] = []
             var standardWindows: [WindowCompanionInspector.Identified] = []
@@ -316,7 +318,7 @@ final class WindowInteractionBackend {
                 let rawTitle = reader.value(window, kAXTitleAttribute) as? String
                 guard !reader.expired else { return .unavailable }
                 guard let id = matchingID(window, pid: pid, title: rawTitle, frame: frame, rows: rows), id != 0 else { return .unavailable }
-                guard eligibleContentWindow(id: id, knownLayers: layers), seen.insert(id).inserted else { continue }
+                guard id == panelID || eligibleContentWindow(id: id, knownLayers: layers), seen.insert(id).inserted else { continue }
                 let minimized = reader.value(window, kAXMinimizedAttribute) as? Bool ?? false
                 let fullscreen = reader.value(window, "AXFullScreen") as? Bool ?? false
                 let isFocused = focused.map { CFEqual($0, window) } ?? false
@@ -330,7 +332,7 @@ final class WindowInteractionBackend {
                     isMaximized: displays.contains { DockVisibilityPolicy.isMaximizedWindow(frame, in: $0.workarea)
                         || DockVisibilityPolicy.isMaximizedWindow(frame, in: $0.frame) },
                     isFrontmost: process.active && isFocused && !minimized,
-                    isFocused: isFocused, isMain: main.map { CFEqual($0, window) } ?? false))
+                    isFocused: isFocused, isMain: main.map { CFEqual($0, window) } ?? false, windowLayer: layers[id] ?? 0))
             }
             // AX documents and overlays were already identified above. Never
             // rescan N windows for each of N documents on the click path.
@@ -339,7 +341,7 @@ final class WindowInteractionBackend {
             for var item in items {
                 item.companionIDs = companions[item.id.windowID] ?? []
                 item.isFrontmost = item.isFrontmost && VerifiedWindowActivation.isExposed(windowID: item.id.windowID,
-                    pid: process.pid, in: ordered, companions: item.companionIDs)
+                    pid: process.pid, in: ordered, companions: item.companionIDs, targetLayer: item.windowLayer)
                 result.append(item)
             }
         }
@@ -400,7 +402,7 @@ final class WindowInteractionBackend {
             } ?? false
             guard ownerFocused || proxyFocused,
                   VerifiedWindowActivation.isExposed(windowID: item.id.windowID, pid: item.id.pid,
-                      in: VerifiedWindowActivation.orderedOnscreenRows(), companions: companions),
+                      in: VerifiedWindowActivation.orderedOnscreenRows(), companions: companions, targetLayer: item.windowLayer),
                   reader.value(target, "AXFullScreen") as? Bool != true,
                   let frame = reader.frame(target),
                   !displays.contains(where: { DockVisibilityPolicy.isMaximizedWindow(frame, in: $0.workarea)

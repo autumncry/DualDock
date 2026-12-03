@@ -61,6 +61,67 @@ enum WindowCompanionInspector {
         return byTarget(in: identified, allowed: allowed)[windowID] ?? []
     }
 
+    static let primaryPanelLevel = Int(CGWindowLevelForKey(.modalPanelWindow))
+
+    static func primaryPanelID(pid: pid_t, in rows: [[String: Any]], windows: [AXUIElement]? = nil,
+                               allowed: () -> Bool) -> CGWindowID? {
+        var panels = Set<CGWindowID>(), documents = Set<CGWindowID>()
+        for row in rows where (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid {
+            guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let bounds = row[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  frame.width >= 80, frame.height >= 50 else { continue }
+            switch (row[kCGWindowLayer as String] as? NSNumber)?.intValue {
+            case primaryPanelLevel: panels.insert(id)
+            case 0: documents.insert(id)
+            default: break
+            }
+        }
+        guard !panels.isEmpty, allowed() else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.10)
+        guard let windows = windows ?? (value(application, kAXWindowsAttribute) as? [AXUIElement]) else { return nil }
+        return primaryPanelID(in: windows, of: application, pid: pid, panels: panels, documents: documents, allowed: allowed)
+    }
+
+    /// A few regular apps present their only document at the modal-panel level.
+    /// Require an exact WindowServer ID, a genuine nonmodal AX standard window
+    /// with native minimize controls, and no other ordinary document. Floating
+    /// palettes, login helpers and the Finder desktop do not meet these gates.
+    static func primaryPanelID(in windows: [AXUIElement], of application: AXUIElement, pid: pid_t,
+                               panels: Set<CGWindowID>, documents: Set<CGWindowID>,
+                               allowed: () -> Bool = { true }) -> CGWindowID? {
+        guard !panels.isEmpty, allowed() else { return nil }
+        var sole: Identified?
+        for window in windows {
+            AXUIElementSetMessagingTimeout(window, 0.08)
+            var owner: pid_t = 0
+            guard allowed(), AXUIElementGetPid(window, &owner) == .success, owner == pid,
+                  let id = ActivationWindowIdentity.windowID(window) else { return nil }
+            if documents.contains(id) {
+                guard let subrole = value(window, kAXSubroleAttribute) as? String else { return nil }
+                if subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole { return nil }
+            }
+            if panels.contains(id) {
+                guard sole == nil else { return nil }
+                sole = (id, window)
+            }
+        }
+        guard let (id, window) = sole, allowed(),
+              value(window, kAXRoleAttribute) as? String == kAXWindowRole,
+              value(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+              value(window, kAXModalAttribute) as? Bool == false,
+              let minimized = value(window, kAXMinimizedAttribute) as? Bool,
+              let button = value(window, kAXMinimizeButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID(),
+              (minimized || value(button as! AXUIElement, kAXEnabledAttribute) as? Bool == true) else { return nil }
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(window, kAXMinimizedAttribute as CFString, &settable) == .success,
+              settable.boolValue, allowed() else { return nil }
+        let focused = value(application, kAXFocusedWindowAttribute)
+        let main = value(application, kAXMainWindowAttribute)
+        return minimized || focused.map { CFEqual($0, window) } == true || main.map { CFEqual($0, window) } == true ? id : nil
+    }
+
     private static func value(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil

@@ -847,7 +847,8 @@ final class DockStripView: NSView {
                 dotFrame: transform.rectToPhysical(value.canonicalDotFrames[index]),
                 baseIconSize: baseSize, edge: value.edge,
                 contentFrame: transform.rectToPhysical(value.canonicalContentFrames[index]),
-                hitFrame: transform.rectToPhysical(value.canonicalHitFrames[index]), optical: optical)
+                hitFrame: transform.rectToPhysical(value.canonicalHitFrames[index]), optical: optical,
+                indicatorTransform: transform, indicatorContent: transform.rectToPhysical(value.canonicalIndicatorContent(at: index)))
         }
         divider?.frame = value.dividerFrame ?? .zero
         desiredWidth = value.bodyLength

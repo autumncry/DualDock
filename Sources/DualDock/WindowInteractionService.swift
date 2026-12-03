@@ -18,6 +18,7 @@ struct DockWindowItem: Identifiable, Equatable, Sendable {
     var isFrontmost: Bool
     var isFocused: Bool = false
     var isMain: Bool = false
+    var windowLayer: Int = 0
     var companionIDs: Set<CGWindowID> = []
     // A regular nested Dock icon may be frontmost on behalf of this exact window.
     var foregroundProxy: WeChatBrowserWindowRouter.Instance?

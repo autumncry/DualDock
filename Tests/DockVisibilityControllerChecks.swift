@@ -1,9 +1,10 @@
 import AppKit
+import os
 import DualDockCore
 
 /// Stub state provider, deliberately compiled instead of the real WindowService.
-/// These checks exercise the production controller's timer/observer lifecycle,
-/// not real macOS fullscreen detection. No AX or WindowServer window reads occur.
+/// Uses the production timer, workspace notifications and obstruction service
+/// with synthetic window rectangles. No AX or WindowServer window reads occur.
 @MainActor
 final class WindowService {
     var onFullscreenStateChange: (() -> Void)?
@@ -42,6 +43,10 @@ struct DockVisibilityControllerChecks {
         var secondaryTarget = false
         var secondaryInteracting = false
         var secondaryOnRight = false
+        var secondaryArea: CGRect?
+        var hideWhenFilled = false
+        let windowBounds = OSAllocatedUnfairLock(initialState: [CGRect]())
+        let obstruction = WindowObstructionService(reader: { windowBounds.withLock { $0 } })
         var autoHideDock = false
         var applied: [(TimeInterval, DockVisibilityController.Snapshot)] = []
         var pointer = NSPoint(x: screen.frame.midX, y: screen.frame.midY)
@@ -56,6 +61,7 @@ struct DockVisibilityControllerChecks {
                 backdrop: CGRect(x: frame.midX - 200, y: frame.minY + 8, width: 400, height: 60),
                 pointerInside: pointerInside, interacting: interacting, holdsGroupInteraction: holdsGroupInteraction)]
             if secondaryTarget {
+                let frame = secondaryArea ?? targetFrame
                 let secondaryBackdrop = secondaryOnRight
                     ? CGRect(x: frame.maxX - 68, y: frame.midY - 200, width: 60, height: 400)
                     : CGRect(x: frame.midX - 200, y: frame.minY + 8, width: 400, height: 60)
@@ -64,7 +70,7 @@ struct DockVisibilityControllerChecks {
                     pointerInside: false, interacting: secondaryInteracting))
             }
             return targets
-        }, autoHideWhenMaximized: { false }, autoHideDock: { autoHideDock }, pointer: { pointer }, apply: { applied.append((ProcessInfo.processInfo.systemUptime, $0)) })
+        }, autoHideWhenMaximized: { hideWhenFilled }, autoHideDock: { autoHideDock }, obstruction: obstruction, pointer: { pointer }, apply: { applied.append((ProcessInfo.processInfo.systemUptime, $0)) })
         var checks = 0
         var failures: [String] = []
         func check(_ value: Bool, _ message: String) {
@@ -343,6 +349,76 @@ struct DockVisibilityControllerChecks {
         holdsGroupInteraction = false
         _ = pump(for: 0.55) { applied.last?.1.hidden == [id, secondaryID] }
         check(applied.last?.1.hidden == [id, secondaryID], "The closed folder retained its auto-hide hold")
+
+        // Drive both displays through the production WindowServer-coordinate
+        // conversion, polling, per-display policy and edge/leave timers.
+        autoHideDock = false
+        hideWhenFilled = true
+        windows.fullscreen = []
+        secondaryTarget = true
+        let mainArea = screen.visibleFrame
+        targetFrame = mainArea
+        let external = CGRect(x: mainArea.minX - 2500, y: mainArea.maxY + 56, width: 2400, height: 1350)
+        secondaryArea = external
+        let cgMainTop = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == CGMainDisplayID()
+        })!.frame.maxY
+        func supply(_ appKitFrames: [CGRect]) {
+            let quartz = appKitFrames.map { CGRect(x: $0.minX, y: cgMainTop - $0.maxY, width: $0.width, height: $0.height) }
+            windowBounds.withLock { $0 = quartz }
+        }
+        func verifyHidden(_ ids: Set<CGDirectDisplayID>, _ label: String) {
+            _ = pump(for: 0.9) { applied.last?.1.hidden == ids }
+            check(applied.last?.1.hidden == ids, label)
+        }
+        func tiles(_ frame: CGRect, third: Bool) -> [CGRect] {
+            let pair = frame.divided(atDistance: (frame.width * 0.42).rounded(), from: .minXEdge)
+            if !third { return [pair.remainder, pair.slice] }
+            let split = pair.remainder.divided(atDistance: (frame.height / 2).rounded(), from: .maxYEdge)
+            return [pair.slice, split.remainder, split.slice]
+        }
+        for (filledID, area, peerID, peerArea) in [(secondaryID, external, id, mainArea), (id, mainArea, secondaryID, external)] {
+            supply([])
+            controller.invalidate()
+            verifyHidden([], "An empty desktop retained its previous tiles")
+            let peerWindow = peerArea.insetBy(dx: 135, dy: 140)
+            pointer = NSPoint(x: peerArea.midX, y: peerArea.midY)
+            for three in [false, true] {
+                supply([peerWindow] + tiles(area, third: three))
+                controller.invalidate()
+                verifyHidden([filledID], "Two/three tiled windows missed their screen or hid its peer")
+                check(applied.last?.1.fullscreen.isEmpty == true, "Desktop tiling was treated as a fullscreen Space")
+                pointer = NSPoint(x: area.midX, y: area.minY + 1)
+                verifyHidden([], "The tiled screen's edge did not reveal its Dock")
+                pointer = NSPoint(x: peerArea.midX, y: peerArea.midY)
+                verifyHidden([filledID], "Leaving the tiled edge did not re-hide its Dock")
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+                _ = pump(for: 0.23)
+                check(applied.last?.1.hidden == [filledID], "Changing application focus released a tiled screen")
+                supply([peerWindow, tiles(area, third: three)[0]])
+                controller.invalidate()
+                verifyHidden([], "Removing the companion window left its Dock hidden")
+            }
+            supply(tiles(area, third: false) + tiles(peerArea, third: true))
+            controller.invalidate()
+            verifyHidden([filledID, peerID], "Only one of two tiled displays hid its Dock")
+            hideWhenFilled = false
+            controller.refresh()
+            verifyHidden([], "Disabling the tiled-window preference did not restore both Docks")
+            hideWhenFilled = true
+        }
+
+        // Native Dock reservations can leave the physical edge well outside
+        // the desktop work area. A tiled display can still be revealed there.
+        secondaryTarget = false
+        targetFrame = CGRect(x: physical.minX, y: physical.minY + 80,
+                             width: physical.width, height: physical.height - 80)
+        pointer = .init(x: targetFrame.midX, y: targetFrame.midY)
+        supply(tiles(targetFrame, third: false))
+        controller.invalidate()
+        verifyHidden([id], "Reserved desktop work area did not recognize a complete tile pair")
+        pointer = .init(x: targetFrame.midX, y: physical.minY + 1)
+        verifyHidden([], "Tiled desktop could not reveal from the physical edge outside the reserved work area")
 
         // Stop immediately after posting an event, before its MainActor task can
         // execute. A previously retained provider callback must also be harmless.

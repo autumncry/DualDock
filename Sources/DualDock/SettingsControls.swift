@@ -4,6 +4,7 @@ import SwiftUI
 /// clickable, while keeping keyboard activation and the expanded state explicit.
 struct SettingsDisclosureStyle: DisclosureGroupStyle {
     @Environment(\.dualDockLanguage) private var localize
+    var accessibilityTitle: String? = nil
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { configuration.isExpanded.toggle() } label: {
@@ -18,7 +19,7 @@ struct SettingsDisclosureStyle: DisclosureGroupStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(localize("高级设置", "Advanced"))
+            .accessibilityLabel(accessibilityTitle ?? localize("高级设置", "Advanced"))
             .accessibilityValue(configuration.isExpanded ? localize("已展开", "Expanded") : localize("已收起", "Collapsed"))
             if configuration.isExpanded { configuration.content.padding(.bottom, 12) }
         }

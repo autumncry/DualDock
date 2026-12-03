@@ -115,6 +115,25 @@ struct ApplicationActivationChecks {
         route([browser], windowResult: .noWindow)
         check(opened.isEmpty, "Windowless embedded helper must never be launched directly")
 
+        let tool = AppReference(id: "example.device-hub", name: "Device Hub",
+                                path: "/Applications/Developer.app/Contents/Applications/DeviceHub.app")
+        let toolProcess = process(32, path: tool.path, identifier: tool.id)
+        route([toolProcess], app: tool, windowResult: .noWindow)
+        check(opened.map(\.path) == [tool.path] && activated.isEmpty && restored.isEmpty && failures.isEmpty,
+              "A windowless bundled GUI tool needs its native reopen event")
+        route([toolProcess], app: tool, windowResult: .unavailable)
+        check(opened.map(\.path) == [tool.path], "A GUI tool's native reopen should work without AX permission")
+        route([toolProcess, process(33, path: tool.path, identifier: tool.id)], order: [32], app: tool)
+        check(activated == [32] && opened.isEmpty, "A path reopen was issued for ambiguous tool instances")
+        route([process(34, path: tool.path, regular: false, identifier: tool.id)], app: tool)
+        check(opened.isEmpty, "An accessory process inside Contents/Applications was treated as a user-facing tool")
+        let privateLocations = ["Helpers", "Frameworks", "MacOS", "XPCServices", "PlugIns"]
+        for folder in privateLocations {
+            let path = "/Applications/Developer.app/Contents/" + folder + "/Helper.app"
+            check(!ApplicationActivationService.isBundledApplication(URL(fileURLWithPath: path)),
+                  "A private nested helper became eligible for native reopen")
+        }
+
         let ordinary = AppReference(id: "example.editor", name: "Editor", path: "/Applications/Editor.app")
         route([], app: ordinary)
         check(opened == [URL(fileURLWithPath: ordinary.path)] && activated.isEmpty, "Nonrunning ordinary app must launch normally")

@@ -6,6 +6,16 @@ Open **Settings → Dock → Tools Page → Edit**. Drag in widgets, move or rem
 
 <img src="images/tools-library-en.png" width="820" alt="Native tool shelf editor and widget library">
 
+## Auto-hide
+
+In **Settings → Interaction → Windows & Previews**, enable **Hide the Dock for maximized windows** to hide a display’s Dock when one maximized window or several tiled windows fill its work area. Move to the Dock edge to reveal it. Free up part of the workspace and the Dock returns. Full-screen apps use edge reveal independently.
+
+## Window previews and running indicators
+
+Hover over a running app, then move to a thumbnail. The outlined card is the window a click will bring forward. Its × button closes that window. A running app with a confirmed empty window list shows “No open windows.” If an app such as WeChat retains only an old window image, click **Open** to bring the app back.
+
+Under **Settings → Dock → Appearance & Size → Running indicators**, choose a shape and color, separate sizes for hovered and unhovered icons, and the gap from the icon. The two samples above the controls show the resting and hovered states side by side. Both sizing modes support these controls and the **Restore System Style** button.
+
 ## AI quota cards
 
 Open a card for its first reading. Pin a limit or model to show its balance and reset countdown in the Dock. The details show the reset time in your local time zone. When a provider supplies only a date, the card shows that date.

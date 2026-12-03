@@ -26,7 +26,7 @@ enum SettingsDockExample {
             let style = DockGeometryStyle(iconSize: nativeMetrics.iconSize,
                 barThickness: nativeMetrics.barThickness, gap: nativeMetrics.itemSpacing,
                 leadingPadding: nativeMetrics.leadingPadding, trailingPadding: nativeMetrics.trailingPadding,
-                separatorLength: 0, magnificationScale: 1)
+                separatorLength: 0, magnificationScale: 1, contentBounds: contentBounds)
             return .make(count: apps.count, edge: edge, style: style, maximumLength: length)
         }
         var example = preferences
@@ -71,7 +71,7 @@ struct SettingsDockPreview: View {
             let layout = SettingsPreviewLayout(geometry: g, zoom: zoom, viewportSize: viewport)
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Text(g.edge.isHorizontal ? localize("布局示例", "Sample Dock") : localize("\(edgeTitle(edge))示例", "\(edgeTitle(edge)) Dock"))
+                    Text(g.edge.isHorizontal ? localize("布局示例", "Sample Dock") : localize("\(edgeTitle(edge, in: localize))示例", "\(edgeTitle(edge, in: localize)) Dock"))
                         .font(.system(size: 13, weight: .medium))
                     Spacer(minLength: 4)
                     if layout.maximumScrollOffset.x > 0 {
@@ -83,7 +83,7 @@ struct SettingsDockPreview: View {
                                 .accessibilityLabel(localize("上下滚动查看示例", "Scroll vertically to see more"))
                         }
                     }
-                    if g.edge.isHorizontal { Text(edgeTitle(edge)) }
+                    if g.edge.isHorizontal { Text(edgeTitle(edge, in: localize)) }
                 }
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).frame(height: 28)
@@ -91,9 +91,9 @@ struct SettingsDockPreview: View {
                     images: SettingsDockExample.apps.map { store.icon(for: $0) })
                     .frame(height: stage)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(localize("布局示例，\(edgeTitle(edge)) Dock，五个固定示例图标",
-                                                 "Sample Dock at the \(edgeTitle(edge).lowercased()) edge with five example icons"))
-                    .help(localize("滚动查看完整示例；点击示例后也可使用方向键", "Scroll to see the full example, or click it and use the arrow keys"))
+                    .accessibilityLabel(localize("布局示例，\(edgeTitle(edge, in: localize)) Dock，五个固定示例图标",
+                                                 "Sample Dock at the \(edgeTitle(edge, in: localize).lowercased()) edge with five example icons"))
+                    .help(localize("滚动或按方向键查看完整示例。", "Scroll or use the arrow keys to see more."))
             }
         }
         .frame(height: 28 + stage)
@@ -104,38 +104,84 @@ struct SettingsDockPreview: View {
     }
 }
 
+/// Keep both states visible while the pointer is operating a setting. Use
+/// the same icon for each so the only visual difference is the indicator.
+struct SettingsIndicatorPreview: View {
+    @Environment(\.dualDockLanguage) private var localize
+    let store: AppStore
+    let edge: DockEdge
+    let appearance: DockIndicatorAppearance
+
+    var body: some View {
+        let app = SettingsDockExample.apps[0]
+        let geometry = DockGeometry.make(count: 1, edge: edge,
+            style: DockGeometryStyle(iconSize: 40, barThickness: 80, gap: 0,
+                leadingPadding: 20, trailingPadding: 20, contentBounds: [store.iconContentBounds(for: app)]),
+            maximumLength: 80)
+        HStack(spacing: 18) {
+            ForEach([false, true], id: \.self) { hovered in
+                VStack(spacing: 3) {
+                    SettingsPreviewCanvas(geometry: geometry, zoom: 1, focus: .none,
+                        indicator: appearance, simulatesHover: hovered, images: [store.icon(for: app)])
+                        .frame(width: geometry.canvasSize.width + 2, height: geometry.canvasSize.height + 2)
+                        .accessibilityHidden(true)
+                    Text(hovered ? localize("指向时", "Hovered") : localize("未指向", "Resting"))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(dockPoints(hovered ? appearance.hoverSize : appearance.normalSize))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 private struct SettingsPreviewCanvas: NSViewRepresentable {
     let geometry: DockGeometry
     let zoom: CGFloat
     let focus: DockPreviewFocus
+    var indicator: DockIndicatorAppearance? = nil
+    var simulatesHover = false
     let images: [NSImage]
 
-    func makeNSView(context: Context) -> SettingsPreviewCanvasView { SettingsPreviewCanvasView() }
+    func makeNSView(context: Context) -> SettingsPreviewCanvasView {
+        let view = SettingsPreviewCanvasView()
+        view.identifier = indicator == nil ? .init("DualDock.Settings.SampleCanvas") :
+            .init(simulatesHover ? "DualDock.Settings.Indicator.HoveredCanvas" : "DualDock.Settings.Indicator.RestingCanvas")
+        return view
+    }
     func updateNSView(_ view: SettingsPreviewCanvasView, context: Context) {
-        view.update(geometry: geometry, zoom: zoom, focus: focus, images: images)
+        view.update(geometry: geometry, zoom: zoom, focus: focus, indicator: indicator, simulatesHover: simulatesHover, images: images)
     }
 }
 
 /// One drawing surface avoids stale per-entry frames and competing nested scroll views.
 private final class SettingsPreviewCanvasView: NSView {
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { indicator == nil }
     private var geometry: DockGeometry?
     private var zoom: CGFloat = 0.75
     private var focus: DockPreviewFocus = .none
+    private var indicator: DockIndicatorAppearance?
+    private var simulatesHover = false
     private var images: [NSImage] = []
     private var scrollOffset = CGPoint.zero
 
     private var previewLayout: SettingsPreviewLayout? {
         geometry.map { SettingsPreviewLayout(geometry: $0, zoom: zoom, viewportSize: bounds.size,
-                                             scrollOffset: scrollOffset) }
+                                             scrollOffset: scrollOffset, inset: indicator == nil ? 14 : 1) }
     }
 
-    func update(geometry: DockGeometry, zoom: CGFloat, focus: DockPreviewFocus, images: [NSImage]) {
+    func update(geometry: DockGeometry, zoom: CGFloat, focus: DockPreviewFocus,
+                indicator: DockIndicatorAppearance?, simulatesHover: Bool, images: [NSImage]) {
         if self.geometry?.edge != geometry.edge { scrollOffset = .zero }
         self.geometry = geometry
         self.zoom = zoom
         self.focus = focus
+        self.indicator = indicator
+        self.simulatesHover = simulatesHover
         self.images = images
         scrollOffset = previewLayout?.scrollOffset ?? .zero
         needsDisplay = true
@@ -171,9 +217,17 @@ private final class SettingsPreviewCanvasView: NSView {
             NSColor.separatorColor.setFill()
             NSBezierPath(rect: divider).fill()
         }
+        let backing = window?.backingScaleFactor ?? 2
         for (index, rect) in layout.iconFrames.enumerated() where images.indices.contains(index) {
             guard rect.intersects(layout.visibleDockFrame) else { continue }
             drawImage(images[index], in: rect)
+            if let indicator {
+                let mark = layout.documentFrame(geometry.indicatorFrame(at: index, appearance: indicator,
+                    hovered: simulatesHover, backingScale: backing))
+                indicator.fillColor.setFill()
+                let radius = indicator.cornerRadius(in: mark)
+                NSBezierPath(roundedRect: mark, xRadius: radius, yRadius: radius).fill()
+            }
             if focus == .size {
                 let outline = NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.22, yRadius: rect.width * 0.22)
                 outline.setLineDash([3, 2], count: 2, phase: 0)
@@ -204,7 +258,9 @@ private final class SettingsPreviewCanvasView: NSView {
         if !pan(by: CGPoint(x: -along, y: -across)) { super.scrollWheel(with: event) }
     }
 
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func mouseDown(with event: NSEvent) {
+        if acceptsFirstResponder { window?.makeFirstResponder(self) }
+    }
 
     override func keyDown(with event: NSEvent) {
         let horizontal = geometry?.edge.isHorizontal ?? true
@@ -229,6 +285,6 @@ private final class SettingsPreviewCanvasView: NSView {
     }
 }
 
-func edgeTitle(_ edge: DockEdge) -> String {
-    switch edge { case .bottom: return L("底部", "Bottom"); case .left: return L("左侧", "Left"); case .right: return L("右侧", "Right"); case .top: return L("顶部", "Top") }
+func edgeTitle(_ edge: DockEdge, in language: AppLanguage = .current) -> String {
+    switch edge { case .bottom: return language("底部", "Bottom"); case .left: return language("左侧", "Left"); case .right: return language("右侧", "Right"); case .top: return language("顶部", "Top") }
 }

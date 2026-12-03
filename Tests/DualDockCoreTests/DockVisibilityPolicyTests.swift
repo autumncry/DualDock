@@ -189,6 +189,57 @@ final class DockVisibilityPolicyTests: XCTestCase {
         XCTAssertFalse(normalTiledWindows.contains { DockVisibilityPolicy.isMaximizedWindow($0, in: main) })
     }
 
+    func testTwoAndThreeWindowPartitionsOnEachDisplay() {
+        let workspace = CGRect(x: 0, y: 0, width: 1800, height: 1100)
+        for origin in [CGPoint.zero, CGPoint(x: -3008, y: 832), CGPoint(x: 340, y: -1691)] {
+            func fills(_ tiles: [CGRect]) -> Bool {
+                let translated = tiles.map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+                return DockVisibilityPolicy.fillsWorkspace(translated, in: workspace.offsetBy(dx: origin.x, dy: origin.y))
+            }
+            let left = CGRect(x: 0, y: 0, width: 748, height: 1100)
+            let right = CGRect(x: 748, y: 0, width: 1052, height: 1100)
+            let lower = CGRect(x: 748, y: 0, width: 1052, height: 390)
+            let upper = CGRect(x: 748, y: 390, width: 1052, height: 710)
+            let insetPanel = CGRect(x: 210, y: 150, width: 720, height: 600)
+            XCTAssertTrue(fills([left, right]))
+            XCTAssertTrue(fills([lower, insetPanel, left, upper]))
+            XCTAssertFalse(fills([left, insetPanel, upper]))
+            XCTAssertTrue(fills([CGRect(x: 0, y: 0, width: 1800, height: 600),
+                                 CGRect(x: 0, y: 600, width: 1800, height: 500)]))
+            let columns = (0..<3).map { CGRect(x: $0 * 600, y: 0, width: 600, height: 1100) }
+            let rows = [0, 310, 800, 1100]
+            XCTAssertTrue(fills(columns.reversed()))
+            XCTAssertTrue(fills((0..<3).map { CGRect(x: 0, y: rows[$0], width: 1800, height: rows[$0 + 1] - rows[$0]) }))
+            XCTAssertFalse(fills([columns[0], columns[2], columns[0]]))
+        }
+    }
+
+    func testTiledWorkspaceAllowsNativeGuttersAndRounding() {
+        let workspace = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let rects = [CGRect(x: 16, y: 16, width: 569, height: 368),
+                     CGRect(x: 16, y: 416, width: 569, height: 368),
+                     CGRect(x: 615, y: 16, width: 569, height: 368),
+                     CGRect(x: 615, y: 416, width: 569, height: 368)]
+        XCTAssertTrue(DockVisibilityPolicy.fillsWorkspace(rects, in: workspace))
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace(Array(rects.dropLast()), in: workspace))
+        let left = CGRect(x: -1, y: 1, width: 602, height: 800)
+        let right = CGRect(x: 599.5, y: 0, width: 601, height: 800)
+        XCTAssertTrue(DockVisibilityPolicy.fillsWorkspace([left, right], in: workspace))
+    }
+
+    func testLargeGapsOverlapsAndWindowsFromOtherDisplaysDoNotCompleteATile() {
+        let workspace = CGRect(x: 0, y: 0, width: 1800, height: 1129)
+        let left = CGRect(x: 0, y: 0, width: 858, height: 1129)
+        let right = CGRect(x: 898, y: 0, width: 902, height: 1129)
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace([left, right], in: workspace))
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace([CGRect(x: 0, y: 0, width: 1000, height: 1129), right], in: workspace))
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace([left, right.offsetBy(dx: 0, dy: 90)], in: workspace))
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace([left, right.offsetBy(dx: -1800, dy: 0)], in: workspace))
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace([left, .null, .infinite], in: workspace))
+        XCTAssertFalse(DockVisibilityPolicy.fillsWorkspace([.zero, right], in: .infinite))
+        XCTAssertTrue(DockVisibilityPolicy.fillsWorkspace([left, right, workspace], in: workspace))
+    }
+
     func testRestoringOrMovingAWindowOutOfMaximizationShowsDockImmediately() {
         let workspace = CGRect(x: 0, y: 0, width: 1800, height: 1129)
         var state = DockVisibilityPolicy()

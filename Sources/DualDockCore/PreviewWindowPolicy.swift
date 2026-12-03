@@ -1,6 +1,16 @@
 import Foundation
 
 public enum PreviewWindowPolicy {
+    /// A compositor can retain the last image of a window the app ordered
+    /// out. A missing AX target alone also occurs on inactive Spaces.
+    public static func isRetainedSurface(isOnScreen: Bool, isActive: Bool, appIsHidden: Bool,
+                                         hasAccessibleWindow: Bool?, assignedSpaces: Set<UInt64>?,
+                                         currentSpaces: Set<UInt64>?) -> Bool {
+        guard !isOnScreen, !isActive, !appIsHidden, hasAccessibleWindow == false,
+              let assignedSpaces, let currentSpaces, !currentSpaces.isEmpty else { return false }
+        return assignedSpaces.isSubset(of: currentSpaces)
+    }
+
     public static func isBackgroundShellCandidate(isOnScreen: Bool, isActive: Bool, title: String?,
                                                    applicationNames: Set<String>, hasAccessibleWindow: Bool?) -> Bool {
         guard !isOnScreen, !isActive, hasAccessibleWindow == false,

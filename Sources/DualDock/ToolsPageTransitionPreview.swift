@@ -25,6 +25,8 @@ struct ToolsPageTransitionDemo: Equatable {
 
 struct ToolsPageTransitionPreview: ViewModifier {
     let style: DockPageTransition
+    let viewport: Namespace.ID
+    let viewportWidth: CGFloat
     let height: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dualDockLanguage) private var language
@@ -33,28 +35,32 @@ struct ToolsPageTransitionPreview: ViewModifier {
     func body(content: Content) -> some View {
         TimelineView(.animation(paused: run == nil || run?.style == .instant)) { _ in
             let progress = run?.position(at: ProcessInfo.processInfo.systemUptime) ?? 0
-            ZStack {
-                content
-                    .offset(y: offset(progress))
-                    .opacity(opacity(progress))
-                    .allowsHitTesting(run == nil)
-                if run != nil {
-                    HStack(spacing: 8) {
-                        ForEach(SettingsDockExample.apps) { app in
-                            Image(nsImage: DockToolArtwork.icon(at: URL(fileURLWithPath: app.path)))
-                                .resizable().frame(width: 40, height: 40)
+            content
+                .offset(y: offset(progress))
+                .opacity(opacity(progress))
+                .allowsHitTesting(run == nil)
+                .overlay {
+                    if run != nil {
+                        // Keep the sample centred in the viewport even if the tools
+                        // document was scrolled horizontally before the demo.
+                        GeometryReader { geometry in
+                            HStack(spacing: 8) {
+                                ForEach(SettingsDockExample.apps) { app in
+                                    Image(nsImage: DockToolArtwork.icon(at: URL(fileURLWithPath: app.path)))
+                                        .resizable().frame(width: 40, height: 40)
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(language("应用页示例", "Sample apps page"))
+                            .accessibilityIdentifier("DualDock.Tools.PageTransition.SampleApps")
+                            .position(x: viewportWidth / 2 - geometry.frame(in: .named(viewport)).minX,
+                                      y: geometry.size.height / 2 + offset(progress - 1))
+                            .opacity(opacity(progress - 1))
                         }
+                        .allowsHitTesting(false)
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(language("应用页示例", "Sample apps page"))
-                    .accessibilityIdentifier("DualDock.Tools.PageTransition.SampleApps")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(y: offset(progress - 1))
-                    .opacity(opacity(progress - 1))
-                    .allowsHitTesting(false)
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipped()
         }
         .onChange(of: style) { _, newStyle in
             run = ToolsPageTransitionDemo(style: newStyle.effective(reduceMotion: reduceMotion),

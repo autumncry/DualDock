@@ -70,7 +70,7 @@ final class WeChatBrowserWindowRouter {
                                frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }, activate: { pair in
             guard let icon = NSRunningApplication(processIdentifier: pair.icon.pid),
-                  Self.iconBirth(icon) == pair.icon.launched, !icon.isTerminated,
+                  icon.dockProcessStart == pair.icon.launched, !icon.isTerminated,
                   icon.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path == pair.icon.path,
                   icon.activationPolicy == .regular else { return false }
             icon.unhide()
@@ -94,21 +94,11 @@ final class WeChatBrowserWindowRouter {
         return host
     }
 
-    // DockIconService sometimes has no LaunchServices launchDate. A kernel
-    // process birth time survives app focus changes and distinguishes recycled PIDs.
-    nonisolated private static func iconBirth(_ app: NSRunningApplication) -> Date? {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(app.processIdentifier, PROC_PIDTBSDINFO, 0, &info, size) == size,
-              info.pbi_pid == UInt32(app.processIdentifier), info.pbi_start_tvsec > 0 else { return app.launchDate }
-        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
-    }
-
     nonisolated static func isCurrentProxy(_ expected: Instance, host: AppReference) -> Bool {
         guard host.id == "com.tencent.xinWeChat", let current = NSRunningApplication(processIdentifier: expected.pid),
               !current.isTerminated, current.activationPolicy == .regular, current.processIdentifier == expected.pid,
               let id = current.bundleIdentifier, let path = current.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path,
-              path == expected.path, iconBirth(current) == expected.launched else { return false }
+              path == expected.path, current.dockProcessStart == expected.launched else { return false }
         return hostURL(for: AppReference(id:id, name:"", path:path))?.path == host.path
     }
 
@@ -158,16 +148,16 @@ final class WeChatBrowserWindowRouter {
 
     private static func livePair(_ app: AppReference) -> Pair? {
         guard let host = hostURL(for: app) else { return nil }
-        func instance(id: String, url: URL, isIcon: Bool = false) -> Instance? {
+        func instance(id: String, url: URL) -> Instance? {
             let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
             let matches = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter {
                 !$0.isTerminated && $0.activationPolicy == .regular &&
                     $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path == expected
             }
-            guard matches.count == 1, let process = matches.first, let date = isIcon ? iconBirth(process) : process.launchDate else { return nil }
+            guard matches.count == 1, let process = matches.first, let date = process.dockProcessStart else { return nil }
             return Instance(pid: process.processIdentifier, launched: date, path: expected)
         }
-        guard let icon = instance(id: app.id, url: URL(fileURLWithPath: app.path), isIcon: true),
+        guard let icon = instance(id: app.id, url: URL(fileURLWithPath: app.path)),
               let owner = instance(id: "com.tencent.xinWeChat", url: host) else { return nil }
         return Pair(icon: icon, host: owner, hostApp: AppReference(id:"com.tencent.xinWeChat", name:"WeChat", path:owner.path))
     }

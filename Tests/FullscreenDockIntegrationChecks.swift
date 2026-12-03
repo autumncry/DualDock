@@ -14,7 +14,7 @@ extension DisplayCoordinator {
     fileprivate func showPreviewForChecks(app: AppReference, tile: DockTile, screen: NSScreen, edge: DockEdge) {
         let item = WindowPreview(windowID: 424242, pid: 0, title: "Fixture",
             image: NSImage(size: NSSize(width: 200, height: 140)), frame: CGRect(x: 0, y: 0, width: 200, height: 140))
-        showPreview([item], app: app, anchor: tileRect(tile), sourceRect: interactionRect(tile), screen: screen, edge: edge)
+        showPreview(.thumbnails([item]), app: app, anchor: tileRect(tile), sourceRect: interactionRect(tile), screen: screen, edge: edge)
     }
 }
 
