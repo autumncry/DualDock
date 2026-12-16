@@ -4,38 +4,32 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DualDock</title>
         <item>
-            <title>3.1.0</title>
-            <pubDate>Thu, 03 Dec 2026 21:34:36 +0800</pubDate>
+            <title>3.2.0</title>
+            <pubDate>Tue, 15 Dec 2026 16:21:13 +0800</pubDate>
             <link>https://github.com/autumncry/DualDock</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/autumncry/DualDock/releases/tag/v3.1.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>59</sparkle:version>
-            <sparkle:shortVersionString>3.1.0</sparkle:shortVersionString>
+            <sparkle:fullReleaseNotesLink>https://github.com/autumncry/DualDock/releases/tag/v3.2.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>60</sparkle:version>
+            <sparkle:shortVersionString>3.2.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# DualDock 3.1.0
+            <description sparkle:format="markdown"><![CDATA[# DualDock 3.2.0
 
-- **ToDo 与离线日历。** 在「设置 → Dock → 工具页」添加 ToDo，可按日期记录待办、添加标签和设置三级缩进。完成父项会一并完成子项。日历支持显示当天完成的事项、农历，以及 2024–2027 年中国大陆法定节假日与补班。每周可从周一或周日开始，也可跟随系统。只有显示系统日程时才需要日历权限。
-- **逐屏自动隐藏。** 开启「最大化窗口时隐藏 Dock」后，单窗最大化或多个窗口平铺占满一块屏幕时，该屏的 Dock 会收起。移到边缘可唤出，解除平铺后恢复显示。
-- **应用分组与窗口预览。** 指针从图标移入分组或预览时，弹窗保持展开。边框标出当前选中的缩略图。修复了访达、飞书和 PLAUD 的部分窗口再次点击无法最小化，以及微信残留窗口画面无法前置的问题。运行指示点的形状、颜色、大小和间距均可在设置中预览和调整。
-- **工具页与专注计时。** 朝同一方向滑动即可循环切页，设置中可预览四种翻页效果。工具详情在对应卡片旁展开。专注计时新增常用时长和 ±5 分钟按钮，到点响铃约 6 秒，提醒卡保留至关闭或重新计时。
-- **系统状态与 AI 额度。** 系统状态卡轮流显示 CPU 和内存使用率。额度卡显示下次重置时间或倒计时，每家可单独选择每小时、每 5 小时或手动刷新。上次读数在重启后保留。
+- **新手引导。** 首次启动时，三步了解多屏停靠、应用分组与窗口预览、双指切换工具页。可直接打开对应设置，按需隐藏系统 Dock。引导可随时结束，也可从菜单栏的「新手引导」或「设置 → 支持 → 使用方法」重新打开。
+- **磁盘清理。** 在工具页点「磁盘空间 → 清理旧文件」，选择要扫描的文件夹。仅列出至少 30 天未修改的文件，包括「下载」目录顶层的 `.pkg` 安装包，或个人诊断报告目录顶层的 `.ips` 和 `.crash` 文件。核对文件名和大小后，可将勾选项一次移入废纸篓。清空废纸篓前可在访达中放回文件。
 
-适用于 Apple Silicon Mac，需 macOS 14 或更新版本。DualDock 2.8.0 及以上版本可在「设置 → 支持 → 关于 DualDock」中检查更新。首次安装若提示「无法验证开发者」，请参阅 DMG 内的双语安装指南。
+适用于 Apple Silicon Mac，需 macOS 14 或更新版本。GitHub 安装包采用临时签名，尚未经过 Apple Developer ID 签名和公证。首次启动若提示「无法验证开发者」，请参阅 DMG 内的双语安装指南。
 
 ## English
 
-- **ToDo and offline calendar.** Add ToDo under Settings → Dock → Tools Page. Organize tasks by date, tag and up to three levels of indentation. Completing a parent also completes its children. Calendar can show tasks completed on a selected day, Chinese lunar dates, and mainland China’s 2024–2027 public holidays and working weekends. Start the week on Monday or Sunday, or follow the system. Calendar access is required only for system events.
-- **Per-display auto-hide.** With “Hide the Dock for maximized windows” enabled, a maximized window or a group of tiled windows can fill a display and hide its Dock. Move to that display’s edge to reveal it. Free up part of the workspace and the Dock returns.
-- **Groups and window previews.** Groups and previews stay open as the pointer moves into them. An outline marks the thumbnail that a click will bring forward. Fixes cover repeat-click minimization in Finder, Lark and PLAUD, and stale WeChat thumbnails. Preview and customize running indicators in Settings, including shape, color, resting and hovered sizes, and distance from the icon.
-- **Tools page and focus timer.** Swipe repeatedly in either direction to cycle between Apps and Tools. Preview four transition styles in Settings. Tool details open beside their cards. Pick a timer preset or adjust the session by five minutes. When time is up, a six-second ring sounds and the reminder stays open until dismissed or restarted.
-- **System status and AI quotas.** The system card alternates between CPU and memory usage. Quota cards show the next reset or a countdown. Set each provider to refresh hourly, every five hours or manually. Readings persist across restarts.
+- **Getting Started.** A three-step tour on first launch covers per-display Dock placement, app groups and window previews, and swiping to the tools page. Open the relevant settings or choose to hide the system Dock. End the tour at any time and reopen it from the DualDock menu bar icon or Settings → Support → User Guide.
+- **Disk cleanup.** Choose Disk Space → Clean Up Old Files on the tools page, then select a folder. The scan lists only `.pkg` installers directly in Downloads or `.ips` and `.crash` files directly in your DiagnosticReports folder, last modified at least 30 days ago. Review names and sizes, then move the selected files to the Trash. You can put them back in Finder until you empty the Trash.
 
-For Apple Silicon Macs running macOS 14 or later. On DualDock 2.8.0 or later, choose Settings → Support → About DualDock → Check for Updates. If macOS cannot verify the developer on first launch, see the bilingual installation guide inside the DMG.
+For Apple Silicon Macs running macOS 14 or later. The GitHub build is ad hoc signed and has not been signed with Developer ID or notarized by Apple. If macOS cannot verify the developer on first launch, see the bilingual installation guide inside the DMG.
 ]]></description>
-            <enclosure url="https://github.com/autumncry/DualDock/releases/download/v3.1.0/DualDock-3.1.0-arm64.dmg" length="5479598" type="application/octet-stream" sparkle:edSignature="1PvXzi4kSugu4gBJJkHNXsoSLDd3Aoycfqeu9xn5rQU77+Omh/nBg3m9edYWldr9kM+pAm6k8OzBCGFRMhR1Dg=="></enclosure>
+            <enclosure url="https://github.com/autumncry/DualDock/releases/download/v3.2.0/DualDock-3.2.0-arm64.dmg" length="5604261" type="application/octet-stream" sparkle:edSignature="Q+AgNcsL4nIbG7VYlsVWwjZKMC2w0pbEjLjycinLkxakmDmsZ7Gpqr5NRKNqGcMyHly/yZqhk7t3oKBn+yz+Ag=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 3Gj2l9+LBGjzvBaTvSjbUIYBjpG2M3pLKM91WZREL6fiQXi33P9DVd14Vh93HbxFh07KgkyNPuqA12vbjnr4AA==
-length: 5119
+edSignature: 4m8APu4uO+lpxTd2DKNiP4QLX5GrKKTK5PlywW0b0CbThiS81w/u1BbPiRCh5BUqwiZ4+ZYjX7dCcaCgOeYyBg==
+length: 3341
 -->
