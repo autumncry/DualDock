@@ -70,7 +70,10 @@ struct LocalToolCardView: View {
         case .battery:
             BatteryStatusDetail(state: metrics.batteryState)
         case .storage:
-            StorageStatusDetail(free: metrics.diskAvailableBytes, total: metrics.diskTotalBytes)
+            StorageStatusDetail(free: metrics.diskAvailableBytes, total: metrics.diskTotalBytes) {
+                detailOpen = false
+                StorageCleanupWindow.shared.show(language)
+            }
         case .focusTimer:
             FocusTimerDetail(metrics: metrics, displayID: displayID)
         default:
@@ -472,6 +475,7 @@ struct StorageStatusDetail: View {
     @Environment(\.dualDockLanguage) private var language
     let free: Int64?
     let total: Int64?
+    var onCleanup: () -> Void = { StorageCleanupWindow.shared.show(.current) }
 
     var body: some View {
         ToolCardPanel {
@@ -483,6 +487,10 @@ struct StorageStatusDetail: View {
                 LabeledContent(language("总容量", "Total capacity"), value: formatStorage(total, language))
                     .font(ToolCardStyle.caption).foregroundStyle(.secondary)
             }
+            Divider()
+            Button(language("清理旧文件…", "Clean Up Old Files…"), action: onCleanup)
+                .controlSize(.small)
+                .accessibilityIdentifier("DualDock.Storage.Cleanup")
         }
         .accessibilityIdentifier("DualDock.Storage.Detail")
     }

@@ -16,6 +16,10 @@ Hover over a running app, then move to a thumbnail. The outlined card is the win
 
 Under **Settings → Dock → Appearance & Size → Running indicators**, choose a shape and color, separate sizes for hovered and unhovered icons, and the gap from the icon. The two samples above the controls show the resting and hovered states side by side. Both sizing modes support these controls and the **Restore System Style** button.
 
+## Disk cleanup
+
+Open the disk space card and choose a folder to review. The scan covers `.pkg` installers directly in Downloads or `.ips` and `.crash` files directly in your `~/Library/Logs/DiagnosticReports` folder. Only files older than 30 days are eligible. Review the names and sizes, then move your selection to the Trash. Finder lets you put files back until you empty the Trash to reclaim space.
+
 ## AI quota cards
 
 Open a card for its first reading. Pin a limit or model to show its balance and reset countdown in the Dock. The details show the reset time in your local time zone. When a provider supplies only a date, the card shows that date.

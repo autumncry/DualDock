@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var toolsStore: DockToolsStore!
     private var focusReminder: FocusReminderController?
     private var settingsController: SettingsWindowController?
+    private var onboardingWindow: NSWindow?
     var statusItem: NSStatusItem?
     private var diagnosticsTimer: Timer?
     private var terminationSignals: [DispatchSourceSignal] = []
@@ -90,7 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 catch { NSAlert(error: error).runModal(); NSApp.terminate(nil); return }
             }
         }
-        let firstLaunch = !FileManager.default.fileExists(atPath: directory.appendingPathComponent("configuration.json").path)
+        // Migration has finished; AppStore will now persist even its default
+        // configuration. An existing or imported setup already counts as used.
+        let firstLaunch = LaunchPresentation.isNewInstallation(in: directory)
         AppLanguage.useLocalSettings(in: directory, fallback: preview || override != nil ? .simplifiedChinese : .current)
         store = AppStore(directory: directory)
         if !preview {
@@ -107,8 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupMenu()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshMenuLanguage),
                                                name: .dualDockLanguageDidChange, object: nil)
-        if preview && firstLaunch { openToolSettings() }
-        else if firstLaunch || store.message != nil || args.contains("--settings") { openSettings() }
+        NotificationCenter.default.addObserver(self, selector: #selector(showOnboarding),
+                                               name: .showDualDockOnboarding, object: nil)
+        switch LaunchPresentation(firstLaunch: firstLaunch, settingsRequested: args.contains("--settings"),
+                                  hasStartupIssue: store.message != nil) {
+        case .onboarding: showOnboarding()
+        case .settings: openSettings()
+        case .background: break
+        }
         if let index = args.firstIndex(of: "--diagnostics"), index + 1 < args.count {
             let url = URL(fileURLWithPath: args[index + 1])
             diagnosticsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -126,7 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func refreshMenuLanguage() {
         let menu = NSMenu()
+        onboardingWindow?.title = L("DualDock 新手引导", "Welcome to DualDock")
         menu.addAction(L("DualDock 设置…", "DualDock Settings…")) { [weak self] in self?.openSettings() }
+        menu.addAction(L("新手引导…", "Getting Started…")) { [weak self] in self?.showOnboarding() }
         menu.addAction(L("添加应用…", "Add Applications…")) { [weak self] in self?.store.addApplications() }
         menu.addItem(.separator())
         menu.addAction(L("切换本屏应用页与工具页", "Switch Dock Page on This Display")) { [weak self] in
@@ -144,6 +155,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openToolSettings() { openSettings(section: .tools) }
 
+    @objc func showOnboarding() {
+        guard let store else { return }
+        if onboardingWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 460),
+                                  styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.identifier = .init("DualDock.Onboarding")
+            window.title = L("DualDock 新手引导", "Welcome to DualDock")
+            window.isReleasedWhenClosed = false
+            window.collectionBehavior = [.moveToActiveSpace]
+            let content = NSHostingController(rootView: OnboardingView(store: store, openSettings: { [weak self] section in
+                self?.openSettings(section: section)
+            }) { [weak window] in window?.performClose(nil) })
+            content.sizingOptions = []
+            window.contentViewController = content
+            window.setContentSize(NSSize(width: 600, height: 460))
+            window.delegate = self
+            window.center()
+            onboardingWindow = window
+        }
+        if onboardingWindow?.isMiniaturized == true { onboardingWindow?.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        onboardingWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === onboardingWindow { onboardingWindow = nil }
+    }
+
     func openSettings(section: SettingsSection? = nil) {
         guard let store, let toolsStore else { return }
         coordinator?.resetMagnification()
@@ -152,7 +191,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settingsController?.show(section: section)
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { openSettings(); return true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if onboardingWindow != nil, settingsController?.isPresented != true { showOnboarding() }
+        else { openSettings() }
+        return true
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -171,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         diagnosticsTimer?.invalidate()
+        onboardingWindow?.close()
         focusReminder?.stop()
         settingsController?.stop()
         coordinator?.stop()

@@ -36,6 +36,8 @@ Requires an **Apple Silicon Mac running macOS 14 or later**. Download the DMG fr
 
 On version 2.8.0 or later, choose **Settings → Support → About DualDock → Check for Updates**. If an older preview configuration is found, DualDock backs up your release settings before importing the preview’s groups and tools layout. [Installation and upgrade notes (Chinese)](docs/installation.txt)
 
+On first launch, a three-step tour covers per-display Dock placement, app groups and window previews, and the tools page. End the tour at any time or reopen it from the DualDock menu bar icon.
+
 <details>
 <summary><strong>First launch blocked? Open Anyway instructions and optional Terminal commands</strong></summary>
 

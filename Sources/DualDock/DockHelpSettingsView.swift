@@ -5,6 +5,12 @@ struct DockHelpSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Button {
+                NotificationCenter.default.post(name: .showDualDockOnboarding, object: nil)
+            } label: {
+                Label(localize("打开新手引导", "Open Getting Started"), systemImage: "book")
+            }
+            .accessibilityIdentifier("DualDock.Help.Onboarding")
             GroupBox {
                 VStack(alignment: .leading, spacing: 0) {
                     guideRow(localize("工具页", "Tools page"), symbol: "rectangle.2.swap") {
